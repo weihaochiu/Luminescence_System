@@ -836,6 +836,7 @@ class SMUControlManager(QObject):
                     measured.to_dict(),
                 )
                 if result.factor is None:
+                    message_key, message_args = measured.failure_translation()
                     raise PolarityMeasurementError(
                         "Invalid polarity measurement: "
                         + (measured.failure_reason or "Jsc/Voc measurements do not identify a safe output polarity"),
@@ -844,8 +845,10 @@ class SMUControlManager(QObject):
                             "Jsc": asdict(measured.jsc_ma_cm2),
                             "Voc": asdict(measured.voc_v),
                             "failure_reason": measured.failure_reason,
+                            "settings_snapshot": measured.settings_snapshot,
                         },
-                        user_message_key="polarity.error.invalid_polarity",
+                        user_message_key=message_key,
+                        user_message_args=message_args,
                     )
 
                 self._check_manual_generation(generation)

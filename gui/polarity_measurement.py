@@ -37,6 +37,23 @@ class PolarityMeasurementResult:
     settings_snapshot: dict[str, Any]
     failure_reason: str = ""
 
+    def failure_translation(self) -> tuple[str, dict[str, object]]:
+        """Describe failed limits using the settings captured for this measurement."""
+        settings = self.settings_snapshot["settings"]
+        jsc_minimum = settings["jsc_minimum_valid_ma_cm2"]
+        voc_minimum = settings["voc_minimum_valid_v"]
+        low_jsc = abs(self.jsc_ma_cm2.representative) < jsc_minimum
+        low_voc = abs(self.voc_v.representative) < voc_minimum
+        if not (low_jsc or low_voc):
+            return "polarity.error.invalid_polarity", {}
+        failed = "both" if low_jsc and low_voc else "voc" if low_voc else "jsc"
+        return f"polarity.error.low_signal_{failed}", {
+            "voc_mv": f"{self.voc_v.representative * 1000:.9g}",
+            "voc_minimum_mv": f"{voc_minimum * 1000:.9g}",
+            "jsc": f"{self.jsc_ma_cm2.representative:.9g}",
+            "jsc_minimum": f"{jsc_minimum:.9g}",
+        }
+
     def to_dict(self) -> dict[str, Any]:
         return {
             "Jsc": asdict(self.jsc_ma_cm2),

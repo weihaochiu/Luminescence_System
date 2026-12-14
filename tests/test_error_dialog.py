@@ -80,6 +80,46 @@ class ErrorDialogTests(unittest.TestCase):
         dialog.copy_diagnostics()
         self.assertEqual(expected, QApplication.clipboard().text())
 
+    def test_low_polarity_signal_shows_values_without_opening_details(self) -> None:
+        for suffix, zh_reason, en_reason in (
+            ("voc", "Voc 電壓過低", "Voc voltage is too low"),
+            ("jsc", "Jsc 電流密度過低", "Jsc current density is too low"),
+            ("both", "Voc 電壓與 Jsc 電流密度皆過低", "both Voc voltage and Jsc current density are too low"),
+        ):
+            with self.subTest(suffix=suffix):
+                configure_i18n(None)
+                event = ErrorReporter().report(
+                    "MEAS-202", present=False,
+                    context={"Voc": {"samples": [0.0106451] * 5}},
+                    message_key=f"polarity.error.low_signal_{suffix}",
+                    message_args={
+                        "voc_mv": "10.6451", "voc_minimum_mv": "100",
+                        "jsc": "-0.00536858696", "jsc_minimum": "0.005",
+                    },
+                )
+                dialog = ErrorDialog(event)
+                self.addCleanup(dialog.close)
+                self.assertIn(zh_reason, dialog.message_label.text())
+                self.assertIn("10.6451 mV", dialog.message_label.text())
+                self.assertIn("|Voc| ≥ 100 mV", dialog.message_label.text())
+                self.assertIn("-0.00536858696 mA/cm²", dialog.message_label.text())
+                self.assertTrue(dialog.details_edit.isHidden())
+                self.assertTrue(dialog.causes_heading.isHidden())
+                self.assertTrue(dialog.causes_label.isHidden())
+                self.assertEqual(1, len(event.solutions))
+                set_language(Language.EN_US, persist=False)
+                self.assertIn(en_reason, dialog.message_label.text())
+                self.assertIn("10.6451 mV", dialog.message_label.text())
+                self.assertIn("|Jsc| ≥ 0.005 mA/cm²", dialog.message_label.text())
+                dialog.copy_diagnostics()
+                self.assertIn("10.6451 mV", QApplication.clipboard().text())
+                self.assertIn("0.0106451", QApplication.clipboard().text())
+
+    def test_generic_polarity_failure_keeps_general_guidance(self) -> None:
+        dialog = self._dialog("MEAS-202")
+        self.assertFalse(dialog.causes_heading.isHidden())
+        self.assertTrue(dialog.error_event.causes)
+
     def test_copy_diagnostics_never_copies_credentials(self) -> None:
         event = ErrorReporter().report(
             "SMU-201",

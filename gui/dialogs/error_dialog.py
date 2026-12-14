@@ -177,6 +177,8 @@ class ErrorDialog(QDialog):
         self.message_label.setText(event.message)
         self.causes_heading.setText(tr("errors.possible_causes"))
         self.causes_label.setText(self._bullet_list(event.causes))
+        self.causes_heading.setVisible(bool(event.causes))
+        self.causes_label.setVisible(bool(event.causes))
         self.solutions_heading.setText(tr("errors.recommended_actions"))
         self.solutions_label.setText(self._bullet_list(event.solutions))
         self.copy_button.setText(tr("common.copy_diagnostics"))

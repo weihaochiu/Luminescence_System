@@ -48,11 +48,23 @@ class ErrorEvent:
 
     @property
     def causes(self) -> tuple[str, ...]:
+        if self._has_measured_polarity_limit_failure:
+            return ()
         return tuple(tr(key) for key in self.definition.cause_keys)
 
     @property
     def solutions(self) -> tuple[str, ...]:
+        if self._has_measured_polarity_limit_failure:
+            return (tr("polarity.error.low_signal_action"),)
         return tuple(tr(key) for key in self.definition.solution_keys)
+
+    @property
+    def _has_measured_polarity_limit_failure(self) -> bool:
+        return self.code == "MEAS-202" and self.message_key in {
+            "polarity.error.low_signal_voc",
+            "polarity.error.low_signal_jsc",
+            "polarity.error.low_signal_both",
+        }
 
 
 class ErrorReporter(QObject):

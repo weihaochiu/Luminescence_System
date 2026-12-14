@@ -3,6 +3,7 @@ from __future__ import annotations
 import threading
 import time
 import unittest
+from dataclasses import replace
 
 from PySide6.QtCore import Qt
 
@@ -375,6 +376,44 @@ class ManualSMUSequenceTests(unittest.TestCase):
         self.assertEqual("polarity.error.invalid_polarity", event.user_message_key)
         self.assertEqual(2, self.events.count(("OUTPUT", True)))
         self.assertFalse(self.driver.output)
+
+    def test_low_signal_reports_measured_values_and_captured_limits(self) -> None:
+        settings = replace(
+            self.sampling_settings(),
+            voc_minimum_valid_v=0.1,
+            jsc_minimum_valid_ma_cm2=0.005,
+        )
+        error_events = self.capture_error_events()
+        for current, voltage, suffix in (
+            (-0.002, 0.0106451, "voc"),
+            (0.002, -0.0049408, "voc"),
+            (-0.000002, 0.8, "jsc"),
+            (-0.000002, 0.0049408, "both"),
+            (-0.000002, 0.1, "jsc"),  # Equality passes the Voc limit.
+        ):
+            with self.subTest(current=current, voltage=voltage):
+                error_events.clear()
+                self.driver.jsc_current_a = current
+                self.driver.voc_v = voltage
+                previous_on_count = self.events.count(("OUTPUT", True))
+                self.assertTrue(self.request(settings=settings))
+                self.wait_for_abort()
+                event = next(
+                    item for item in error_events
+                    if item.kind is SMUErrorKind.POLARITY_MEASUREMENT_FAILED
+                )
+                self.assertEqual(f"polarity.error.low_signal_{suffix}", event.user_message_key)
+                self.assertEqual(f"{voltage * 1000:.9g}", event.user_message_args["voc_mv"])
+                self.assertEqual("100", event.user_message_args["voc_minimum_mv"])
+                self.assertEqual(f"{current * 1000 / 2.0:.9g}", event.user_message_args["jsc"])
+                self.assertEqual("0.005", event.user_message_args["jsc_minimum"])
+                self.assertEqual(0.1, event.context["settings_snapshot"]["settings"]["voc_minimum_valid_v"])
+                self.assertEqual("OFF (confirmed)", event.context["output_state_after_abort"])
+                self.assertEqual("OFF (confirmed)", event.context["routing_final_state"])
+                self.assertEqual("OFF (confirmed)", event.context["white_light_final_state"])
+                self.assertEqual(previous_on_count + 2, self.events.count(("OUTPUT", True)))
+                self.assertFalse(self.driver.output)
+                self.assertFalse(self.control.fault_latched)
 
     def test_visa_failure_remains_smu_operation_error(self) -> None:
         self.driver.fail_measurement = True

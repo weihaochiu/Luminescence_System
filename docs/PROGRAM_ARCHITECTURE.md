@@ -1,5 +1,11 @@
 # EL 量測設備控制程式架構
 
+## 極性失敗數值訊息（1.12.1）
+
+- `PolarityMeasurementResult.failure_translation()` 依量測快照的有效門檻產生低 Voc、低 Jsc 或兩者皆低的翻譯 key／數值參數；保留有正負號的讀值，Voc 換算為 mV。
+- 手動 `SMUControlManager` 透過既有 `PolarityMeasurementError` → `SMUErrorEvent` → `ErrorReporter` 傳遞訊息，診斷附上當次設定快照。數值不從英文 exception 或序列化 log 反向解析。
+- `ErrorEvent` 對這三種 MEAS-202 事件提供精簡建議並省略通用原因；`ErrorDialog` 隱藏空原因區。錯誤中心與複製診斷使用相同事件訊息，其他錯誤與安全清理不變。
+
 ## Recipe PL 與 AE 備援（1.12.0）
 
 - Recipe schema 15 新增 `el_matrix.enabled` 與巢狀 `pl.oc`／`pl.sc`，舊檔 EL 開、PL 關。`recipe_pl.py` 管理 PL 模型與驗證，`recipe_pl_dialog.py` 建立獨立 PL 頁面。
@@ -19,8 +25,8 @@
 - 每筆 ZIP 在 AppData error_reports 的獨立時間資料夾內，檔名固定 code.zip。report.json 分別記錄事件時間、實際截圖時間、log 收集時間、版本／安裝 commit／工作目錄狀態與缺失／截斷；截圖可排除。磁碟 logs 可比事件更新，另附當時的近期 log。
 - mailto 只帶文字；.eml 內嵌 ZIP、X-Unsent 僅為編輯提示。所有郵件客戶端都保留文字複製、檔案 URL 剪貼簿及手動附檔替代；UI 不把開啟草稿當寄送成功。語言切換更新介面，不覆蓋使用者編輯內容。
 
-文件版本：1.12.0
-對應程式版本：V1.12.0
+文件版本：1.12.1
+對應程式版本：V1.12.1
 最後更新：2026-12-14（UTC+8）
 
 ## Recipe 與手動自動曝光對齊（1.10.1）

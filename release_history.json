@@ -2,6 +2,20 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.12.1",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "手動輸出前極性檢測若 Voc／Jsc 過低，錯誤視窗直接顯示失敗項目、實測代表值、單位及本次有效門檻，無須查閱原始 log。",
+          "低訊號事件改用精簡排查建議，保留技術細節與雙語切換；不變更極性門檻或安全停止流程。"
+        ],
+        "en-US": [
+          "When pre-output manual polarity checks find low Voc or Jsc, the error dialog now shows the failed measurement, measured representative values, units and captured validity limits without opening the raw log.",
+          "Low-signal events use concise troubleshooting guidance while retaining technical details and language switching; polarity limits and safe shutdown behavior are unchanged."
+        ]
+      }
+    },
+    {
       "version": "1.12.0",
       "date": "2026-12-14",
       "changes": {
