@@ -10,6 +10,7 @@ from typing import Any, Callable
 
 from PySide6.QtCore import QObject, Signal, Slot
 from PySide6.QtGui import QImage
+from core.i18n import tr
 
 from .camera_controller import CameraController
 from .el_matrix_runner import CapturedFrame
@@ -65,6 +66,7 @@ class CameraCaptureBridge(QObject):
     cleanup_requested = Signal(object, object)
     auto_exposure_requested = Signal(object)
     auto_exposure_cleanup_requested = Signal(object, object, object)
+    auto_exposure_fallback_requested = Signal(object, object, object)
     roi_requested = Signal(object)
 
     def __init__(self, controller: CameraController, parent: QObject | None = None) -> None:
@@ -81,6 +83,7 @@ class CameraCaptureBridge(QObject):
         self.cleanup_requested.connect(self._cleanup_trigger_mode)
         self.auto_exposure_requested.connect(self._begin_auto_exposure)
         self.auto_exposure_cleanup_requested.connect(self._cleanup_auto_exposure)
+        self.auto_exposure_fallback_requested.connect(self._timeout_auto_exposure)
         self.roi_requested.connect(self._set_metering_roi)
         result_signal = getattr(controller, "auto_exposure_result", None)
         if result_signal is not None:
@@ -225,7 +228,21 @@ class CameraCaptureBridge(QObject):
             while not pending.event.wait(0.05):
                 check_cancel()
                 if monotonic() >= deadline:
-                    raise TimeoutError("Recipe auto exposure did not converge before timeout")
+                    if "started_at" not in pending.state:
+                        raise TimeoutError("Recipe auto exposure did not start before timeout")
+                    completed, response = Event(), {}
+                    self.auto_exposure_fallback_requested.emit(pending, completed, response)
+                    fallback_deadline = monotonic() + 5.0
+                    while not completed.wait(0.05):
+                        check_cancel()
+                        if monotonic() >= fallback_deadline:
+                            raise TimeoutError("Recipe AE fallback verification timed out")
+                    check_cancel()
+                    if response.get("error"):
+                        raise RuntimeError(response["error"]) from response.get("exception")
+                    if pending.result is None:
+                        raise TimeoutError("Recipe auto exposure did not converge before timeout")
+                    break
             check_cancel()
             if pending.error:
                 raise RuntimeError(pending.error) from pending.exception
@@ -262,7 +279,9 @@ class CameraCaptureBridge(QObject):
             return
         try:
             from .camera_recipe_ae import begin_recipe_ae
+            pending.state["active_check"] = lambda: pending.active
             begin_recipe_ae(self.controller, pending.settings, pending.state)
+            pending.state["minimum_sequence"] = self.controller._frame_sequence + 1
         except Exception as exc:
             pending.exception = exc
             pending.error = str(exc)
@@ -276,6 +295,12 @@ class CameraCaptureBridge(QObject):
         try:
             from .camera_recipe_ae import verify_recipe_ae_roi, verify_recipe_ae_configuration
             if not success:
+                if message == tr("camera.auto_exposure_not_converged"):
+                    from .recipe_ae_fallback import closest_ae_result
+                    pending.result = closest_ae_result(self.controller, pending, "SDK_CONVFAIL")
+                    if pending.result is not None:
+                        pending.event.set()
+                        return
                 raise RuntimeError(message)
             metadata = dict(pending.state["result_metadata"])
             verify_recipe_ae_roi(
@@ -287,8 +312,8 @@ class CameraCaptureBridge(QObject):
                     <= metadata["RecipeAEMaxExposureMs"] * 1000
                     or not metadata["RecipeAEMinGain"] <= gain <= metadata["RecipeAEMaxGain"]):
                 raise RuntimeError("Recipe AE result is outside verified limits")
-            pending.result = {"exposure_us": exposure, "gain_percent": gain,
-                              "metadata": metadata}
+            metadata.update({"RecipeAEConverged": True, "RecipeAEStatus": "Converged"})
+            pending.result = {"exposure_us": exposure, "gain_percent": gain, "metadata": metadata}
         except Exception as exc:
             pending.exception = exc
             from .camera_recipe_ae import recipe_ae_failure_context
@@ -299,9 +324,21 @@ class CameraCaptureBridge(QObject):
             pending.error = f"{exc}; Recipe AE diagnostics={details}"
         pending.event.set()
 
+    @Slot(object, object, object)
+    def _timeout_auto_exposure(self, pending: _PendingAutoExposure, completed: Event, response: dict) -> None:
+        try:
+            if pending.active and self._pending_ae is pending and not pending.event.is_set():
+                from .recipe_ae_fallback import closest_ae_result
+                pending.result = closest_ae_result(self.controller, pending, "TIMEOUT")
+        except Exception as exc:
+            response.update(error=str(exc), exception=exc)
+        finally:
+            completed.set()
+
     def _fail_auto_exposure(self, message: str = "Camera disconnected during Recipe AE") -> None:
         pending = self._pending_ae
         if pending is not None and pending.active and not pending.event.is_set():
+            pending.state["hardware_error"] = True
             pending.error = message
             pending.event.set()
 
@@ -461,6 +498,9 @@ class CameraCaptureBridge(QObject):
     def _on_scientific_frame(
         self, scientific_image: object, image: QImage, sequence: int
     ) -> None:
+        if self._pending_ae is not None:
+            from .recipe_ae_fallback import observe_ae_frame
+            observe_ae_frame(self.controller, self._pending_ae, scientific_image, int(sequence))
         self._accept_frame(image, int(sequence), scientific_image)
 
     def _accept_frame(

@@ -227,7 +227,7 @@ class PixelCSVPostprocessor:
                 payload = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 continue
-            if payload.get("MeasurementType") in {"DARK", "EL"} and payload.get("RawTiffPath"):
+            if payload.get("MeasurementType") in {"DARK", "EL", "PL_OC", "PL_SC"} and payload.get("RawTiffPath"):
                 captures.append((path, payload))
         return captures
 
@@ -248,12 +248,12 @@ class PixelCSVPostprocessor:
             products: list[tuple[str, str]] = []
             if options.get("pixel_csv_raw", False):
                 products.append(("RAW", "_pixels_raw.csv"))
-            if payload.get("MeasurementType") == "EL":
+            if payload.get("MeasurementType") in {"EL", "PL_OC", "PL_SC"}:
                 if options.get("pixel_csv_dark_corrected", False):
                     products.append(("DarkCorrected", "_pixels_dark_corrected.csv"))
                 if options.get("pixel_csv_exposure_normalized", False):
                     products.append(("ExposureNormalized", "_pixels_exposure_normalized.csv"))
-            dark_entry = dark_by_key.get(_key(payload)) if payload.get("MeasurementType") == "EL" else None
+            dark_entry = dark_by_key.get(_key(payload)) if payload.get("MeasurementType") in {"EL", "PL_OC", "PL_SC"} else None
             for product, suffix in products:
                 if product != "RAW" and dark_entry is None:
                     raise PixelCSVPostprocessError(

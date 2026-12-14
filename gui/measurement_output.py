@@ -40,7 +40,10 @@ def _number(value: float | int | None, decimals: int = 3) -> str:
 
 
 def format_el_footer(metadata: dict[str, Any]) -> tuple[str, str, str]:
-    if metadata.get("OutputMode", "current_density") == "voltage":
+    if metadata.get("MeasurementType") in {"PL_OC", "PL_SC"}:
+        electrical = (metadata["MeasurementType"].replace("_", "-")
+                      + f" | Light CH{metadata['PLLightChannel']}={metadata['PLLightIntensity']}")
+    elif metadata.get("OutputMode", "current_density") == "voltage":
         electrical = f"V={format_voltage_number(metadata['SetVoltageV'])} V"
     else:
         density = metadata.get(
@@ -451,8 +454,23 @@ def append_manifest(path: Path, metadata: dict[str, Any]) -> None:
         for key, value in metadata.items()
     }
     exists = path.exists()
+    fieldnames = list(row)
+    if exists:
+        with path.open("r", newline="", encoding="utf-8-sig") as stream:
+            reader = csv.DictReader(stream)
+            fieldnames = list(reader.fieldnames or [])
+            additions = [key for key in row if key not in fieldnames]
+            previous = list(reader) if additions else []
+        if additions:
+            fieldnames.extend(additions)
+            temporary = path.with_suffix(path.suffix + ".tmp")
+            with temporary.open("w", newline="", encoding="utf-8-sig") as stream:
+                writer = csv.DictWriter(stream, fieldnames=fieldnames)
+                writer.writeheader()
+                writer.writerows(previous)
+            temporary.replace(path)
     with path.open("a", newline="", encoding="utf-8-sig") as stream:
-        writer = csv.DictWriter(stream, fieldnames=list(row))
+        writer = csv.DictWriter(stream, fieldnames=fieldnames)
         if not exists:
             writer.writeheader()
         writer.writerow(row)

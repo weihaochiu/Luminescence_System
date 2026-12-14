@@ -50,6 +50,8 @@ def effective_matrix_capture_axes(recipe: Recipe) -> EffectiveMatrixCaptureAxes:
     """Return the capture schedule owned exclusively by Recipe.el_matrix."""
 
     matrix = recipe.el_matrix
+    if not matrix.enabled:
+        return EffectiveMatrixCaptureAxes((), (), 1)
     if matrix.exposure_mode == "auto":
         from .recipe_ae_stops import upper_exposures_ms
         # These are conservative bounds for budgeting, never capture settings.
@@ -74,7 +76,7 @@ def _matrix_channel_steps(recipe: Recipe) -> Iterable[ExecutionStep]:
     axes = effective_matrix_capture_axes(recipe)
     for channel in recipe.enabled_channels():
         electrical_steps: list[ExecutionStep] = []
-        for setpoint in matrix.active_electrical_setpoints():
+        for setpoint in matrix.active_electrical_setpoints() if matrix.enabled else ():
             gain_steps = tuple(
                 ExecutionStep(
                     f"gain_{gain}",
@@ -129,9 +131,24 @@ def _matrix_channel_steps(recipe: Recipe) -> Iterable[ExecutionStep]:
                     ),
                 )
             )
-        channel_steps.append(
-            ExecutionStep("el_matrix", "EL Matrix", tuple(electrical_steps))
-        )
+        if matrix.enabled:
+            channel_steps.append(ExecutionStep("el_matrix", "EL Matrix", tuple(electrical_steps)))
+        if recipe.pl.modes():
+            pl_steps = [_leaf("pl_light_on", tr("recipe.pl.light_on"),
+                              channel=recipe.pl.light_channel, intensity=recipe.pl.light_intensity,
+                              wait_s=recipe.pl.light_stabilization_s)]
+            for mode, settings in recipe.pl.modes():
+                pl_steps.append(ExecutionStep(mode.lower(), mode.replace("_", "-"), (
+                    _leaf("circuit", tr("recipe.pl.oc" if mode == "PL_OC" else "recipe.pl.sc"),
+                          wait_s=recipe.pl.circuit_stabilization_s),
+                    _leaf("auto_exposure", tr("recipe.auto_exposure"),
+                          target_percent=settings.auto_target_percent, gain_mode=settings.auto_gain_mode),
+                    *tuple(ExecutionStep(f"stop_{stop:g}", tr("recipe.ae_stop_step", stop=f"{stop:+g}"),
+                        tuple(_leaf(f"repeat_{index}", tr("plan.repeat", index=index))
+                              for index in range(1, settings.repeat + 1))) for stop in settings.auto_exposure_stops),
+                )))
+            pl_steps.append(_leaf("pl_light_off", tr("recipe.pl.light_off")))
+            channel_steps.append(ExecutionStep("pl", tr("recipe.pl.title"), tuple(pl_steps)))
         yield ExecutionStep(
             f"channel_{channel.channel.lower()}", channel.channel, tuple(channel_steps)
         )
@@ -232,21 +249,15 @@ def build_measurement_execution_plan(
                 tuple(_polarity_channel_steps(recipe)),
             )
         )
-    if recipe.el_matrix.dark_frame_enabled and recipe.el_matrix.exposure_mode == "manual":
-        steps.append(
-            ExecutionStep(
-                "dark_frame",
-                tr("plan.shared_dark_frame"),
-                tuple(_shared_dark_steps(recipe)),
-            )
-        )
     steps.append(
         ExecutionStep("channels", "Channels", tuple(_matrix_channel_steps(recipe)))
     )
-    if recipe.el_matrix.dark_frame_enabled and recipe.el_matrix.exposure_mode == "auto":
+    if recipe.el_matrix.dark_frame_enabled and (recipe.el_matrix.enabled or recipe.pl.modes()):
         steps.append(ExecutionStep(
-            "auto_dark_frame", tr("recipe.ae_dark_after"),
-            (_leaf("matched_dark", tr("recipe.ae_dark_match")),),
+            "auto_dark_frame", tr("recipe.shared_dark_after"),
+            (tuple(_shared_dark_steps(recipe)) if recipe.el_matrix.enabled
+             and recipe.el_matrix.exposure_mode == "manual" and not recipe.pl.modes()
+             else (_leaf("matched_dark", tr("recipe.ae_dark_match")),)),
         ))
     steps.append(
         ExecutionStep(

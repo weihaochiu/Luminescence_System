@@ -16,6 +16,7 @@ from .camera_exposure import (
     OFFICIAL_EXPOSURE_MIN_US,
 )
 from .numeric import decimal_from_number, normalize_json_numbers, quantize_number
+from .recipe_pl import PLRecipe, PLAutoExposureRecipe
 from uuid import uuid4
 
 
@@ -73,6 +74,7 @@ def _default_channels() -> list[ChannelRecipe]:
 class ELMatrixRecipe:
     """One shared matrix executed for every enabled logical channel."""
 
+    enabled: bool = True
     output_mode: str = "current_density"
     roi_current_density_ma_cm2: float = 2.0
     roi_voltage_v: float = 0.8
@@ -224,6 +226,7 @@ class Recipe:
     geometry: GeometryRecipe = field(default_factory=GeometryRecipe)
     channels: list[ChannelRecipe] = field(default_factory=_default_channels)
     el_matrix: ELMatrixRecipe = field(default_factory=ELMatrixRecipe)
+    pl: PLRecipe = field(default_factory=PLRecipe)
     polarity: PolarityRecipe = field(default_factory=PolarityRecipe)
     dark_iv: DarkIVRecipe = field(default_factory=DarkIVRecipe)
     output: OutputRecipe = field(default_factory=OutputRecipe)
@@ -254,6 +257,8 @@ class Recipe:
     def dark_profiles(self) -> list[dict[str, Any]]:
         """Return the Shared Dark profiles required by the Matrix capture axes."""
 
+        if not self.el_matrix.enabled:
+            return []
         if self.el_matrix.exposure_mode == "auto":
             # Profiles are discovered from locked AE results during the run.
             return []
@@ -320,6 +325,8 @@ class Recipe:
 
     def validation_warnings(self) -> list[str]:
         warnings: list[str] = []
+        if not self.el_matrix.enabled:
+            return warnings
         if self.el_matrix.exposure_mode == "auto":
             return [tr("recipe.ae_warning")]
         if len(self.el_matrix.gains_percent) > 1 or len(self.el_matrix.exposures_ms) > 1:
@@ -329,32 +336,10 @@ class Recipe:
                 warnings.append(tr("recipe.validation.multiple_exposures_warning"))
         return warnings
 
-    def validate(
-        self,
-        global_safety: Any | None = None,
-    ) -> list[str]:
-        """Validate formal Recipe data against application-wide safety limits."""
-
+    def _validate_el_matrix(self, global_safety: Any | None) -> list[str]:
         errors: list[str] = []
-        if not self.name.strip():
-            errors.append(tr("recipe.validation.name_required"))
-        if self.measurement_type != "el_sequence":
-            errors.append(tr("recipe.validation.measurement_type"))
-        if self.geometry.active_area_cm2 <= 0:
-            errors.append(tr("recipe.validation.active_area"))
-        expected_channels = [f"CH{index}" for index in range(1, 5)]
-        if [channel.channel for channel in self.channels] != expected_channels:
-            errors.append(tr("recipe.validation.channels_fixed"))
         enabled_channels = self.enabled_channels()
-        if not enabled_channels:
-            errors.append(tr("recipe.validation.channel_required"))
-        for channel in enabled_channels:
-            if not math.isfinite(channel.area_cm2) or channel.area_cm2 <= 0:
-                errors.append(tr("recipe.validation.channel_area", channel=channel.channel))
-
         matrix = self.el_matrix
-        from .recipe_roi_excitation import validate_roi_excitation
-        errors.extend(validate_roi_excitation(self, global_safety))
         if matrix.output_mode not in {"current_density", "voltage"}:
             errors.append(tr("recipe.validation.output_mode"))
         elif matrix.output_mode == "current_density":
@@ -477,6 +462,54 @@ class Recipe:
         if self.matrix_worst_power_mw() > maximum_power_mw:
             errors.append(tr("recipe.validation.compliance_power"))
 
+        return errors
+
+    def validate(
+        self,
+        global_safety: Any | None = None,
+    ) -> list[str]:
+        """Validate formal Recipe data against application-wide safety limits."""
+
+        errors: list[str] = []
+        if not self.name.strip():
+            errors.append(tr("recipe.validation.name_required"))
+        if self.measurement_type != "el_sequence":
+            errors.append(tr("recipe.validation.measurement_type"))
+        if self.geometry.active_area_cm2 <= 0:
+            errors.append(tr("recipe.validation.active_area"))
+        expected_channels = [f"CH{index}" for index in range(1, 5)]
+        if [channel.channel for channel in self.channels] != expected_channels:
+            errors.append(tr("recipe.validation.channels_fixed"))
+        enabled_channels = self.enabled_channels()
+        if not enabled_channels:
+            errors.append(tr("recipe.validation.channel_required"))
+        for channel in enabled_channels:
+            if not math.isfinite(channel.area_cm2) or channel.area_cm2 <= 0:
+                errors.append(tr("recipe.validation.channel_area", channel=channel.channel))
+
+        matrix = self.el_matrix
+        if type(matrix.enabled) is not bool:
+            errors.append(tr("recipe.pl.validation.enabled"))
+        if matrix.enabled or self.pl.enabled:
+            from .recipe_roi_excitation import validate_roi_excitation
+            errors.extend(validate_roi_excitation(self, global_safety))
+        if matrix.enabled:
+            errors.extend(self._validate_el_matrix(global_safety))
+        errors.extend(self.pl.validate(global_safety))
+
+        maximum_current_ma = float(
+            getattr(global_safety, "maximum_current_a", 0.050)
+        ) * 1000.0
+        maximum_voltage_v = float(getattr(global_safety, "maximum_voltage_v", 5.0))
+        maximum_power_mw = float(
+            getattr(global_safety, "maximum_power_w", 0.150)
+        ) * 1000.0
+        maximum_voltage_compliance_v = float(
+            getattr(global_safety, "maximum_voltage_compliance_v", maximum_voltage_v)
+        )
+        maximum_current_compliance_ma = float(
+            getattr(global_safety, "maximum_current_compliance_a", 0.050)
+        ) * 1000.0
         if self.dark_iv.enabled:
             if self.dark_iv.step_v <= 0 or self.dark_iv.start_v == self.dark_iv.stop_v:
                 errors.append(tr("recipe.validation.dark_iv_range"))
@@ -529,30 +562,22 @@ class Recipe:
         return self.matrix_estimated_time_s()
 
     def matrix_capture_counts(self) -> dict[str, int]:
-        if self.el_matrix.exposure_mode == "auto":
-            per_channel = (len(self.el_matrix.active_electrical_setpoints()) * self.el_matrix.repeat
-                           * len(self.el_matrix.auto_exposure_stops))
-            total_el = len(self.enabled_channels()) * per_channel
-            dark = total_el if self.el_matrix.dark_frame_enabled else 0
-            return {"shared_dark": dark, "el_per_channel": per_channel,
-                    "total_el": total_el, "overall": dark + total_el}
-        from .measurement_execution_plan import effective_matrix_capture_axes
-
         matrix = self.el_matrix
-        axes = effective_matrix_capture_axes(self)
         channels = len(self.enabled_channels())
-        combination = (
-            len(axes.gains_percent) * len(axes.exposures_ms) * axes.repeat
-        )
-        dark = combination if matrix.dark_frame_enabled else 0
-        per_channel = len(matrix.active_electrical_setpoints()) * combination
+        per_channel = dark = 0
+        if matrix.enabled:
+            if matrix.exposure_mode == "auto":
+                per_channel = len(matrix.active_electrical_setpoints()) * matrix.repeat * len(matrix.auto_exposure_stops)
+                dark = channels * per_channel
+            else:
+                combinations = len(matrix.gains_percent) * len(matrix.exposures_ms) * matrix.repeat
+                per_channel = len(matrix.active_electrical_setpoints()) * combinations
+                dark = len({(gain, exposure) for gain in matrix.gains_percent for exposure in matrix.exposures_ms}) * matrix.repeat
         total_el = channels * per_channel
-        return {
-            "shared_dark": dark,
-            "el_per_channel": per_channel,
-            "total_el": total_el,
-            "overall": dark + total_el,
-        }
+        total_pl = channels * sum(len(settings.auto_exposure_stops) * settings.repeat for _mode, settings in self.pl.modes())
+        dark = dark + total_pl if matrix.dark_frame_enabled else 0
+        return {"shared_dark": dark, "el_per_channel": per_channel,
+                "total_el": total_el, "overall": total_el + total_pl + dark}
 
     def is_available(self) -> bool:
         return self.state == "active" and not self.validate()
@@ -769,6 +794,7 @@ class Recipe:
             geometry=_dataclass_from_dict(GeometryRecipe, geometry_data),
             channels=channels,
             el_matrix=_dataclass_from_dict(ELMatrixRecipe, matrix_data),
+            pl=PLRecipe.from_dict(data.get("pl")),
             polarity=_dataclass_from_dict(PolarityRecipe, data.get("polarity")),
             dark_iv=_dataclass_from_dict(DarkIVRecipe, dark_iv_data),
             output=_dataclass_from_dict(OutputRecipe, output_data),
@@ -780,7 +806,7 @@ class Recipe:
 class RecipeStore:
     """JSON-backed Recipe repository stored in the user's application-data folder."""
 
-    schema_version = 14
+    schema_version = 15
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -843,7 +869,7 @@ class RecipeStore:
                     + ", ".join(deprecated_sections)
                 )
             sections: tuple[tuple[str, type[Any]], ...] = (
-                ("geometry", GeometryRecipe), ("el_matrix", ELMatrixRecipe),
+                ("geometry", GeometryRecipe), ("el_matrix", ELMatrixRecipe), ("pl", PLRecipe),
                 ("polarity", PolarityRecipe), ("dark_iv", DarkIVRecipe),
                 ("output", OutputRecipe),
             )
@@ -858,6 +884,14 @@ class RecipeStore:
                     raise ValueError(
                         f"Recipe.{section} 含有不支援欄位：" + ", ".join(extra)
                     )
+            raw_pl = data.get("pl") or {}
+            for mode in ("oc", "sc"):
+                raw = raw_pl.get(mode, {})
+                if not isinstance(raw, dict):
+                    raise ValueError(f"Recipe.pl.{mode} 必須是 JSON object")
+                extra = sorted(set(raw) - {item.name for item in fields(PLAutoExposureRecipe)})
+                if extra:
+                    raise ValueError(f"Recipe.pl.{mode} 含有不支援欄位：" + ", ".join(extra))
             raw_channels = data.get("channels")
             if raw_channels is not None:
                 if not isinstance(raw_channels, list):

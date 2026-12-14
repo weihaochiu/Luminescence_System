@@ -52,7 +52,7 @@ def wait_for_restored_preview(owner):
 def validate_roi_excitation(recipe, safety=None):
     matrix = recipe.el_matrix
     if matrix.output_mode not in {"current_density", "voltage"}:
-        return []  # The normal matrix validator reports this.
+        return [tr("recipe.validation.output_mode")]
     value = (matrix.roi_voltage_v if matrix.output_mode == "voltage"
              else matrix.roi_current_density_ma_cm2)
     if (isinstance(value, bool) or not isinstance(value, (int, float))
@@ -62,6 +62,13 @@ def validate_roi_excitation(recipe, safety=None):
     max_current = float(getattr(safety, "maximum_current_a", 0.05))
     max_voltage = float(getattr(safety, "maximum_voltage_v", 5.0))
     max_power = float(getattr(safety, "maximum_power_w", 0.15))
+    compliance = matrix.current_compliance_ma if matrix.output_mode == "voltage" else matrix.voltage_compliance_v
+    maximum_compliance = (float(getattr(safety, "maximum_current_compliance_a", 0.05)) * 1000
+                          if matrix.output_mode == "voltage" else
+                          float(getattr(safety, "maximum_voltage_compliance_v", max_voltage)))
+    if (isinstance(compliance, bool) or not isinstance(compliance, (int, float))
+            or not math.isfinite(compliance) or not 0 < compliance <= maximum_compliance):
+        return [tr("recipe.roi_excitation_safety")]
     if matrix.output_mode == "voltage":
         power = value * matrix.current_compliance_ma / 1000
         invalid = value > max_voltage

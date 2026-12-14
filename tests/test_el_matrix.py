@@ -377,7 +377,7 @@ class ELMatrixRecipeAndPlanTests(unittest.TestCase):
             self.assertEqual("CH1", dialog.channels_table.item(0, 1).text())
             self.assertTrue(dialog.matrix_current_density_edit.text())
             self.assertTrue(dialog.dark_frame_enabled_check.isChecked())
-            self.assertEqual(4, dialog.tabs.count())
+            self.assertEqual(5, dialog.tabs.count())
             dialog.close()
 
     def test_recipe_model_defaults_round_trip_and_legacy_default(self) -> None:

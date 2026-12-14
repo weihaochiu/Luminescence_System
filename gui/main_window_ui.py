@@ -111,6 +111,7 @@ class MainWindowUIMixin:
             tr("toolbar.offline_hdr"), self,
         )
         self.offline_viewer_action.setToolTip(tr("toolbar.offline_hdr_tooltip"))
+        self.offline_viewer_action.setVisible(False)
         self.offline_viewer_action.triggered.connect(lambda: open_offline_viewer(self))
 
         self.refresh_action.triggered.connect(self.refresh_devices)

@@ -17,6 +17,7 @@ def initialize_light(self, application_directory: Path) -> None:
     self._light_settings_dialog = None
     self.light_service.failed.connect(self._on_light_error)
     self.light_service.fault.connect(self._on_light_fault)
+    self.light_service.changed.connect(self._update_measurement_controls)
     self.instrument_state_manager.state_changed.connect(self._sync_light_policy)
     self.emergency_manager.triggered.connect(lambda _generation: self.light_service.set_locked("emergency", True))
     self.emergency_manager.light_service = self.light_service

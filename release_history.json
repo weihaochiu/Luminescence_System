@@ -2,6 +2,50 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.12.0",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "Recipe 新增 PL 分頁：單一光源 CH 與強度、開燈／電路等待，以及 Relay 實體 OC 和 Relay 接通＋SMU 0 V 的 SC 拍攝。EL、PL 可各自停用，停用區反灰；舊 Recipe 預設關閉 PL。",
+          "EL、PL-OC、PL-SC 各自設定曝光並執行 AE，共用通道 ROI。每通道依 Dark I–V、EL、PL-OC、PL-SC 執行；輸出分頁統一設定 Dark，全部拍完後依實際曝光／Gain 去重補拍。",
+          "亮度變動導致 AE 未收斂或逾時時，設備與影格參數確認正常即可使用最接近目標 DN 的曝光／Gain 繼續拍攝，明確記錄備援原因、最佳 DN 與正式影像實測 DN；硬體、設定及安全異常仍停止。"
+        ],
+        "en-US": [
+          "Added a PL Recipe page with one light channel/intensity, light/circuit settling times, physical relay-open OC and relay-connected SMU 0 V SC capture. EL and PL can be independently disabled with their controls greyed out; legacy recipes default to PL disabled.",
+          "EL, PL-OC and PL-SC have independent exposure settings and AE runs, sharing channel ROIs. Each device channel runs enabled Dark I–V, EL, PL-OC and PL-SC in order. Shared Dark is configured under Output and captured after imaging using unique actual exposure/gain profiles.",
+          "When native AE fails to converge or times out, verified frame-associated settings closest to the target DN can be used to continue capture. Fallback reasons, best DN and actual capture DN are recorded; hardware, configuration and safety faults still stop the run."
+        ]
+      }
+    },
+    {
+      "version": "1.11.1",
+      "date": "2026-11-23",
+      "changes": {
+        "zh-TW": [
+          "Email 錯誤回報在未設定或收件地址為空白時，預設帶入 Weihao.chiu@gmail.com；保留已保存的其他收件地址，仍可手動修改並自行確認寄送。"
+        ],
+        "en-US": [
+          "Email error reports now default to Weihao.chiu@gmail.com when no recipient is saved or the saved address is blank; existing custom recipients remain editable and are preserved. Review and send using your own mail app."
+        ]
+      }
+    },
+    {
+      "version": "1.11.0",
+      "date": "2026-11-20",
+      "changes": {
+        "zh-TW": [
+          "新增 Email 錯誤回報：將錯誤代碼、詳細資訊、出錯時程式畫面及 log 打包為錯誤編號.zip，相同代碼各次事件分別保存。",
+          "提供可編輯的收件者、標題、內文、截圖預覽／排除，以及複製文字／ZIP 附件、開啟資料夾、預填郵件與內含附件的 .eml。請先在慣用信箱登入，再自行確認寄件帳號並寄送。",
+          "報告在背景建立，缺失截圖與 log 截斷均明載。郵件軟體支援不同，必要時手動附加 ZIP；程式不處理密碼或自動寄信。"
+        ],
+        "en-US": [
+          "Added email error reports containing the error code, diagnostics, error-time application screenshot and logs in ERROR-CODE.zip, with separate folders for repeated events.",
+          "Added editable recipients, subjects and messages, screenshot preview/exclusion, text and ZIP clipboard actions, folder access, prefilled email and attached .eml files. Sign in using your preferred mail app, verify the sending account and send the report yourself.",
+          "Reports are prepared in the background and disclose missing screenshots and truncated logs. Mail client support varies; attach the ZIP manually when necessary. The application does not handle passwords or send mail automatically."
+        ]
+      }
+    },
+    {
       "version": "1.10.1",
       "date": "2026-11-14",
       "changes": {

@@ -39,7 +39,11 @@ class PendingSMUSafetyReconnect:
 
 def open_error_center(self: MainWindow, code: str | None = None) -> None:
     if self._error_center_dialog is None:
-        self._error_center_dialog = ErrorCenterDialog(self.error_reporter, self)
+        reports = getattr(self, "error_reports", None)
+        self._error_center_dialog = ErrorCenterDialog(
+            self.error_reporter, self,
+            report_opener=reports.open_report if reports is not None else None,
+        )
     if code:
         self._error_center_dialog.open_code(code)
     self._error_center_dialog.show()
@@ -68,11 +72,13 @@ def report_error(
 
 
 def _present_error(self: MainWindow, event: ErrorEvent) -> None:
+    reports = getattr(self, "error_reports", None)
     dialog = ErrorDialog(
         event,
         self,
         action_handlers=self._error_action_handlers(event),
         error_center_opener=self.open_error_center,
+        report_opener=reports.open_report if reports is not None else None,
     )
     self._error_dialogs.add(dialog)
     dialog.finished.connect(

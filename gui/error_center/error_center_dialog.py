@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
@@ -7,6 +9,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
+    QPushButton,
     QScrollArea,
     QSplitter,
     QTabWidget,
@@ -31,10 +34,13 @@ class ErrorCenterDialog(QDialog):
         parent: QWidget | None = None,
         *,
         registry: ErrorRegistry = default_error_registry,
+        report_opener: Callable[[ErrorEvent], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.reporter = reporter
         self.registry = registry
+        self._report_opener = report_opener
+        self._selected_event: ErrorEvent | None = None
         self.setObjectName("errorCenterDialog")
         self.setMinimumSize(820, 520)
         self.resize(1000, 680)
@@ -82,6 +88,12 @@ class ErrorCenterDialog(QDialog):
         self.history_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         history_layout = QVBoxLayout(self.history_page)
         history_layout.addWidget(self.history_table)
+        self.report_button = QPushButton()
+        self.report_button.setObjectName("reportHistoryErrorButton")
+        self.report_button.setVisible(report_opener is not None)
+        self.report_button.setEnabled(False)
+        self.report_button.clicked.connect(self._report_selected)
+        history_layout.addWidget(self.report_button)
         self.tabs.addTab(self.codes_page, "")
         self.tabs.addTab(self.history_page, "")
         layout = QVBoxLayout(self)
@@ -119,6 +131,7 @@ class ErrorCenterDialog(QDialog):
         self.search_edit.setPlaceholderText(tr("error_center.search_placeholder"))
         self.tabs.setTabText(0, tr("error_center.error_codes"))
         self.tabs.setTabText(1, tr("error_center.session_history"))
+        self.report_button.setText(tr("error_report.title"))
         self.subsystem_combo.setItemText(0, tr("error_center.subsystem_all"))
         self.severity_combo.setItemText(0, tr("error_center.severity_all"))
         for index, severity in enumerate(Severity, start=1):
@@ -138,10 +151,25 @@ class ErrorCenterDialog(QDialog):
     def _on_history_selected(self, row: int, _column: int, _previous_row: int, _previous_column: int) -> None:
         history = self.reporter.history()
         if 0 <= row < len(history):
-            self.open_code(history[row].code)
+            self._selected_event = history[row]
+            self.report_button.setEnabled(True)
+            self.open_code(self._selected_event.code)
+            self.tabs.setCurrentWidget(self.history_page)
+        else:
+            self._selected_event = None
+            self.report_button.setEnabled(False)
+
+    def _report_selected(self) -> None:
+        if self._report_opener is not None and self._selected_event is not None:
+            self._report_opener(self._selected_event)
 
     def refresh_history(self) -> None:
         history = self.reporter.history()
+        if self._selected_event is not None and not any(
+            event.event_id == self._selected_event.event_id for event in history
+        ):
+            self._selected_event = None
+            self.report_button.setEnabled(False)
         self.history_table.setRowCount(len(history))
         for row, event in enumerate(history):
             values = (event.context.timestamp, event.code, tr(f"errors.severity.{event.severity.value}"), event.title)

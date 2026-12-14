@@ -353,6 +353,10 @@ def _validate_camera_matrix(self: Any) -> list[str]:
     errors = recipe.validate(self.smu_manager.control.safety.limits)
     if errors:
         return errors
+    from .recipe_pl import validate_pl_camera
+    errors.extend(validate_pl_camera(recipe, self.camera_info))
+    if not recipe.el_matrix.enabled:
+        return errors
     exposure_range = self.camera_info.get("exposure_range_us")
     gain_range = self.camera_info.get("gain_range")
     axes = effective_matrix_capture_axes(recipe)
@@ -434,13 +438,17 @@ def _measurement_summary(self: Any, plan: ELMatrixPlan) -> str:
         output_on_time=format_duration(estimate.output_on_per_setpoint_s),
         finish_time=format_finish_time(estimate.estimated_finish),
     )
-    if recipe.el_matrix.exposure_mode == "auto":
+    if recipe.el_matrix.enabled and recipe.el_matrix.exposure_mode == "auto":
         summary += "\n" + tr("recipe.ae_stops") + ": " + ", ".join(
             f"{value:+g}" for value in recipe.el_matrix.auto_exposure_stops)
         summary += "\n\n" + tr("recipe.estimate_auto") + "\n" + tr(
             "recipe.estimate_auto_budget", duration=format_duration(estimate.auto_exposure_time_s),
         )
         summary += "\n\n" + tr("recipe.ae_warning")
+    if recipe.pl.modes():
+        summary += "\n\n" + tr("recipe.pl.summary", channel=recipe.pl.light_channel,
+            intensity=recipe.pl.light_intensity, modes=" → ".join(mode.replace("_", "-") for mode, _settings in recipe.pl.modes()),
+            count=estimate.total_pl_captures)
     return summary + "\n\n" + tr("recipe.estimate_scope")
 
 
@@ -639,6 +647,7 @@ def begin_el_matrix_measurement(self: Any) -> None:
         current_camera=current_camera,
         output_root=output_root,
         global_safety=self.smu_manager.control.safety.limits,
+        light_metadata=(self.light_service.metadata_fields()["GSP4H"] if hasattr(self, "light_service") else None),
     )
     if preflight:
         report_error(
@@ -647,11 +656,12 @@ def begin_el_matrix_measurement(self: Any) -> None:
             context={"operation": "el_matrix_preflight", "actual": preflight},
         )
         return
-    channel_rois = _select_recipe_rois(self, frozen_recipe)
-    if channel_rois is None:
-        return
-    camera_snapshot["ChannelROIs"] = channel_rois
-    camera_snapshot["ROISelection"] = getattr(self, "_recipe_roi_preparation", {})
+    if frozen_recipe.el_matrix.enabled or frozen_recipe.pl.modes():
+        channel_rois = _select_recipe_rois(self, frozen_recipe)
+        if channel_rois is None:
+            return
+        camera_snapshot["ChannelROIs"] = channel_rois
+        camera_snapshot["ROISelection"] = getattr(self, "_recipe_roi_preparation", {})
     # Rebuild the immutable snapshot so selected source geometry is covered by
     # its hash and cannot change while a measurement is running.
     snapshot = build_el_matrix_snapshot(
@@ -674,6 +684,7 @@ def begin_el_matrix_measurement(self: Any) -> None:
         relay_settings=self.relay_settings_store.settings, camera_connected=self.controller.is_open,
         camera_snapshot=camera_snapshot, current_camera=current_camera, output_root=output_root,
         global_safety=self.smu_manager.control.safety.limits,
+        light_metadata=(self.light_service.metadata_fields()["GSP4H"] if hasattr(self, "light_service") else None),
     )
     if preflight:
         report_error(self, "MEAS-101", context={"operation": "post_roi_preflight", "actual": preflight})

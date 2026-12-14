@@ -53,9 +53,10 @@ def _parse_inactive_finite_numbers(
     previous: list[float],
     *,
     field_name: str,
+    caster: type = float,
 ) -> list[float]:
     try:
-        return _parse_finite_numbers(text, float, field_name=field_name)
+        return _parse_finite_numbers(text, caster, field_name=field_name)
     except ValueError:
         return list(previous)
 
@@ -155,6 +156,9 @@ class RecipeDialogLogicMixin:
         self._set_dark_iv_widgets_enabled(recipe.dark_iv.enabled)
 
         matrix = recipe.el_matrix
+        self.el_enabled_check.setChecked(matrix.enabled)
+        self.el_settings_widget.setEnabled(matrix.enabled)
+        self._write_pl_to_form(recipe)
         self.roi_current_density_spin.setValue(matrix.roi_current_density_ma_cm2)
         self.roi_voltage_spin.setValue(matrix.roi_voltage_v)
         self._set_combo_data(self.exposure_mode_combo, matrix.exposure_mode)
@@ -241,64 +245,69 @@ class RecipeDialogLogicMixin:
         )
 
         recipe.el_matrix.dark_frame_enabled = self.dark_frame_enabled_check.isChecked()
-        recipe.el_matrix.output_mode = str(self.matrix_output_mode_combo.currentData())
-        if recipe.el_matrix.output_mode == "voltage":
-            recipe.el_matrix.voltage_v = _parse_finite_numbers(
-                self.matrix_voltage_edit.text(),
-                float,
-                field_name="Voltage List",
-            )
-            recipe.el_matrix.current_density_ma_cm2 = (
-                _parse_inactive_finite_numbers(
+        recipe.el_matrix.enabled = self.el_enabled_check.isChecked()
+        if recipe.el_matrix.enabled:
+            recipe.el_matrix.output_mode = str(self.matrix_output_mode_combo.currentData())
+            if recipe.el_matrix.output_mode == "voltage":
+                recipe.el_matrix.voltage_v = _parse_finite_numbers(
+                    self.matrix_voltage_edit.text(),
+                    float,
+                    field_name="Voltage List",
+                )
+                recipe.el_matrix.current_density_ma_cm2 = (
+                    _parse_inactive_finite_numbers(
+                        self.matrix_current_density_edit.text(),
+                        recipe.el_matrix.current_density_ma_cm2,
+                        field_name="Current Density List",
+                    )
+                )
+            else:
+                recipe.el_matrix.current_density_ma_cm2 = _parse_finite_numbers(
                     self.matrix_current_density_edit.text(),
-                    recipe.el_matrix.current_density_ma_cm2,
+                    float,
                     field_name="Current Density List",
                 )
-            )
-        else:
-            recipe.el_matrix.current_density_ma_cm2 = _parse_finite_numbers(
-                self.matrix_current_density_edit.text(),
-                float,
-                field_name="Current Density List",
-            )
-            recipe.el_matrix.voltage_v = _parse_inactive_finite_numbers(
-                self.matrix_voltage_edit.text(),
-                recipe.el_matrix.voltage_v,
-                field_name="Voltage List",
-            )
-        recipe.el_matrix.exposure_mode = str(self.exposure_mode_combo.currentData())
-        recipe.el_matrix.roi_current_density_ma_cm2 = self.roi_current_density_spin.value()
-        recipe.el_matrix.roi_voltage_v = self.roi_voltage_spin.value()
-        recipe.el_matrix.auto_gain_mode = str(self.auto_gain_mode_combo.currentData())
-        recipe.el_matrix.auto_gain_percent = self.auto_gain_spin.value()
-        recipe.el_matrix.auto_target_percent = int(self.auto_target_combo.currentData())
-        recipe.el_matrix.auto_max_exposure_ms = self.auto_max_exposure_spin.value()
-        recipe.el_matrix.auto_timeout_s = self.auto_timeout_spin.value()
-        if recipe.el_matrix.exposure_mode == "auto":
-            recipe.el_matrix.auto_exposure_stops = _parse_finite_numbers(
-                self.auto_stops_edit.text(), float, field_name=tr("recipe.ae_stops"))
-        else:
-            recipe.el_matrix.auto_exposure_stops = _parse_inactive_finite_numbers(
-                self.auto_stops_edit.text(), recipe.el_matrix.auto_exposure_stops,
-                field_name=tr("recipe.ae_stops"))
-        if recipe.el_matrix.exposure_mode == "manual":
-            recipe.el_matrix.gains_percent = _parse_numbers(self.matrix_gain_edit.text(), int)
-            recipe.el_matrix.exposures_ms = _parse_numbers(self.matrix_exposure_edit.text(), float)
-        else:
-            for field_name, widget, caster in (
-                ("gains_percent", self.matrix_gain_edit, int),
-                ("exposures_ms", self.matrix_exposure_edit, float),
-            ):
-                try:
-                    values = _parse_finite_numbers(widget.text(), caster, field_name=field_name)
-                except ValueError:
-                    continue
-                setattr(recipe.el_matrix, field_name, values)
-        recipe.el_matrix.repeat = self.matrix_repeat_spin.value()
-        recipe.el_matrix.voltage_compliance_v = self.matrix_voltage_compliance_spin.value()
-        recipe.el_matrix.current_compliance_ma = self.matrix_current_compliance_spin.value()
-        recipe.el_matrix.stabilization_ms = self.matrix_stabilization_spin.value()
-        recipe.el_matrix.capture_timeout_s = self.matrix_capture_timeout_spin.value()
+                recipe.el_matrix.voltage_v = _parse_inactive_finite_numbers(
+                    self.matrix_voltage_edit.text(),
+                    recipe.el_matrix.voltage_v,
+                    field_name="Voltage List",
+                )
+            recipe.el_matrix.exposure_mode = str(self.exposure_mode_combo.currentData())
+            recipe.el_matrix.roi_current_density_ma_cm2 = self.roi_current_density_spin.value()
+            recipe.el_matrix.roi_voltage_v = self.roi_voltage_spin.value()
+            recipe.el_matrix.auto_gain_mode = str(self.auto_gain_mode_combo.currentData())
+            recipe.el_matrix.auto_gain_percent = self.auto_gain_spin.value()
+            recipe.el_matrix.auto_target_percent = int(self.auto_target_combo.currentData())
+            recipe.el_matrix.auto_max_exposure_ms = self.auto_max_exposure_spin.value()
+            recipe.el_matrix.auto_timeout_s = self.auto_timeout_spin.value()
+            if recipe.el_matrix.exposure_mode == "auto":
+                recipe.el_matrix.auto_exposure_stops = _parse_finite_numbers(
+                    self.auto_stops_edit.text(), float, field_name=tr("recipe.ae_stops"))
+            else:
+                recipe.el_matrix.auto_exposure_stops = _parse_inactive_finite_numbers(
+                    self.auto_stops_edit.text(), recipe.el_matrix.auto_exposure_stops,
+                    field_name=tr("recipe.ae_stops"))
+            if recipe.el_matrix.exposure_mode == "manual":
+                recipe.el_matrix.gains_percent = _parse_numbers(self.matrix_gain_edit.text(), int)
+                recipe.el_matrix.exposures_ms = _parse_numbers(self.matrix_exposure_edit.text(), float)
+            else:
+                for field_name, widget, caster in (
+                    ("gains_percent", self.matrix_gain_edit, int),
+                    ("exposures_ms", self.matrix_exposure_edit, float),
+                ):
+                    try:
+                        values = _parse_finite_numbers(widget.text(), caster, field_name=field_name)
+                    except ValueError:
+                        continue
+                    setattr(recipe.el_matrix, field_name, values)
+            recipe.el_matrix.repeat = self.matrix_repeat_spin.value()
+            recipe.el_matrix.voltage_compliance_v = self.matrix_voltage_compliance_spin.value()
+            recipe.el_matrix.current_compliance_ma = self.matrix_current_compliance_spin.value()
+            recipe.el_matrix.stabilization_ms = self.matrix_stabilization_spin.value()
+            recipe.el_matrix.capture_timeout_s = self.matrix_capture_timeout_spin.value()
+        if not recipe.el_matrix.enabled:
+            self._read_inactive_el_from_form(recipe)
+        self._read_pl_from_form(recipe)
 
         recipe.output.resolution_id = str(self.resolution_combo.currentData())
         recipe.output.format_tiff = self.output_tiff_check.isChecked()
@@ -316,6 +325,31 @@ class RecipeDialogLogicMixin:
             self.pixel_csv_normalized_check.isChecked()
         )
         return recipe
+
+    def _read_inactive_el_from_form(self, recipe: Recipe) -> None:
+        matrix = recipe.el_matrix
+        for field, widget in (
+            ("output_mode", self.matrix_output_mode_combo), ("exposure_mode", self.exposure_mode_combo),
+            ("auto_gain_mode", self.auto_gain_mode_combo), ("auto_target_percent", self.auto_target_combo),
+        ):
+            setattr(matrix, field, widget.currentData())
+        for field, widget in (
+            ("roi_current_density_ma_cm2", self.roi_current_density_spin), ("roi_voltage_v", self.roi_voltage_spin),
+            ("auto_gain_percent", self.auto_gain_spin), ("auto_max_exposure_ms", self.auto_max_exposure_spin),
+            ("auto_timeout_s", self.auto_timeout_spin), ("repeat", self.matrix_repeat_spin),
+            ("voltage_compliance_v", self.matrix_voltage_compliance_spin),
+            ("current_compliance_ma", self.matrix_current_compliance_spin),
+            ("stabilization_ms", self.matrix_stabilization_spin), ("capture_timeout_s", self.matrix_capture_timeout_spin),
+        ):
+            setattr(matrix, field, widget.value())
+        for field, widget, caster in (
+            ("current_density_ma_cm2", self.matrix_current_density_edit, float),
+            ("voltage_v", self.matrix_voltage_edit, float), ("gains_percent", self.matrix_gain_edit, int),
+            ("exposures_ms", self.matrix_exposure_edit, float), ("auto_exposure_stops", self.auto_stops_edit, float),
+        ):
+            value = _parse_inactive_finite_numbers(widget.text(), getattr(matrix, field),
+                                                  caster=caster, field_name=field)
+            setattr(matrix, field, value)
 
     def _refresh_execution_plan(self, *_args: Any) -> None:
         if self.current_recipe is None:
@@ -344,7 +378,7 @@ class RecipeDialogLogicMixin:
         except (TypeError, ValueError):
             self.time_estimate_value.setText(tr("recipe.estimate_unavailable"))
             return
-        automatic = recipe.el_matrix.exposure_mode == "auto"
+        automatic = bool(recipe.pl.modes()) or (recipe.el_matrix.enabled and recipe.el_matrix.exposure_mode == "auto")
         self.time_estimate_value.setText(tr(
             "recipe.time_estimate_details",
             basis=tr("recipe.estimate_auto") if automatic else tr("recipe.estimate_manual"),
@@ -377,7 +411,8 @@ class RecipeDialogLogicMixin:
             self.output_tiff_check, self.output_png_check, self.output_jpg_check,
             self.output_jpg_footer_check, self.export_pixel_csv_check,
             self.pixel_csv_raw_check, self.pixel_csv_corrected_check,
-            self.pixel_csv_normalized_check,
+            self.pixel_csv_normalized_check, self.el_enabled_check,
+            *self._pl_summary_widgets,
         )
         for widget in widgets:
             for signal_name in (

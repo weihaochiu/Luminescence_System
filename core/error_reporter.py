@@ -3,10 +3,11 @@ from __future__ import annotations
 """Structured error reporting, logging, and bounded session history."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import logging
 from typing import Callable, Mapping
+from uuid import uuid4
 
 from PySide6.QtCore import QObject, Signal
 
@@ -27,6 +28,7 @@ class ErrorEvent:
     requested_code: str
     message_key: str | None = None
     message_args: Mapping[str, object] | None = None
+    event_id: str = field(default_factory=lambda: uuid4().hex)
 
     @property
     def code(self) -> str:
@@ -114,6 +116,7 @@ class ErrorReporter(QObject):
         )
         self._history.append(event)
         log_payload = {
+            "event_id": event.event_id,
             "timestamp": error_context.timestamp,
             "severity": definition.severity.value,
             "error_code": definition.code,

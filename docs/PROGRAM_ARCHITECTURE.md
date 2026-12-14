@@ -1,8 +1,27 @@
 # EL 量測設備控制程式架構
 
-文件版本：1.10.1
-對應程式版本：V1.10.1
-最後更新：2026-11-14（UTC+8）
+## Recipe PL 與 AE 備援（1.12.0）
+
+- Recipe schema 15 新增 `el_matrix.enabled` 與巢狀 `pl.oc`／`pl.sc`，舊檔 EL 開、PL 關。`recipe_pl.py` 管理 PL 模型與驗證，`recipe_pl_dialog.py` 建立獨立 PL 頁面。
+- `recipe_pl_runner.py` 共用既有 runner 的相機、ROI、輸出與安全關閉。每通道 Dark I–V → EL → PL-OC → PL-SC；全部完成後收集實際 Gain／Exposure profiles，以各 profile 所需最大 Repeat 拍攝 Shared Dark。
+- `LightService.recipe_illumination()` 將 Recipe 的單通道 ON／refresh 經 Qt owner 排至既有唯一串口 worker；保持手動設定、Recipe 鎖、取消／Emergency 優先與 fresh readback。PL-OC 驗證 SMU OFF／routing 全 OFF，PL-SC 只連目前通道並設 0 V／電流 compliance，檢查 PL 電壓與電流保護。
+- `recipe_ae_fallback.py` 只接受影格有效 Exposure／Gain metadata，依 ROI Effective DN 與目標差選候選。bridge 在 CONVFAIL／timeout 時驗證並套用候選；硬體／ROI／設定錯誤及取消仍中止。正式輸出另計算實際 ROI DN。
+- 共用 Dark 勾選框位於輸出分頁。Pixel CSV 支援 PL_OC／PL_SC，維持匹配 Dark 與 safe-shutdown gate；CSV manifest 以欄位聯集保存 EL／PL／備援紀錄。
+- 規格與實機驗收限制見 [RECIPE_PL_CAPTURE.md](RECIPE_PL_CAPTURE.md)。
+
+## Email 錯誤回報（1.11.0）
+
+1.11.1：`ErrorReportDialog` 先讀取非空白的 `error_report/recipient`，否則使用 `DEFAULT_REPORT_RECIPIENT = Weihao.chiu@gmail.com`；不覆蓋已保存的其他地址，欄位維持可編輯。
+
+- `ErrorEvent.event_id` 分辨同代碼不同事件，並加入既有 ERROR_EVENT log。`gui/error_report.py` 的 `ErrorReportController` 在 `reported` signal 上用 Qt AutoConnection 於 GUI thread 擷取應用程式視窗，錯誤展示前保存最近 log／immutable QImage copy，維持有界快取。無圖時明載原因，不重新拍攝冒充舊畫面；背景事件捕捉時間可能晚於事件時間。
+- ErrorDialog 只在 controller 提供 callback 時顯示回報；Error Center 保留 exact event reference，不以 code 回查最近事件。設定選單提供最新事件入口；不修改既有硬體復原 actions。
+- `core/error_report_bundle.py` 負責有界且遮蔽常見憑證的文字 log 快照、原子 ZIP 發佈、mailto 編碼與 MIME .eml／email.txt；`gui/error_report.py` 負責預覽、編輯、檔案剪貼簿與桌面程式開啟。ZIP／MIME／Git 版本查詢走 QRunnable；不讀郵件、不保存登入憑證、不自動寄送、不操作設備。
+- 每筆 ZIP 在 AppData error_reports 的獨立時間資料夾內，檔名固定 code.zip。report.json 分別記錄事件時間、實際截圖時間、log 收集時間、版本／安裝 commit／工作目錄狀態與缺失／截斷；截圖可排除。磁碟 logs 可比事件更新，另附當時的近期 log。
+- mailto 只帶文字；.eml 內嵌 ZIP、X-Unsent 僅為編輯提示。所有郵件客戶端都保留文字複製、檔案 URL 剪貼簿及手動附檔替代；UI 不把開啟草稿當寄送成功。語言切換更新介面，不覆蓋使用者編輯內容。
+
+文件版本：1.12.0
+對應程式版本：V1.12.0
+最後更新：2026-12-14（UTC+8）
 
 ## Recipe 與手動自動曝光對齊（1.10.1）
 
@@ -35,7 +54,7 @@ native callback 的 AE 成功／失敗通知帶有串流世代與 AE 操作世�
 - 普通 OFF 驗證模式 L 並保留四通道設定；Emergency OFF／退出驗證 L＋四通道 0；退出還須釋放串口並結束 worker。設定保存失敗不跳過硬體關燈，但取消退出以便重試保存。
 - `verify_dark()` 在主 Qt thread 以有界事件迴圈等待新讀回，量測 thread 則以 signal＋Event marshaling；呼叫者不直接操作 controller。回傳 True 代表已驗證完成；未建立 session 是選配設備不適用，已有 session 斷線則不能以未連線當作安全成功。
 - Recipe 啟動及 Manual polarity sequence 先鎖住光源、丟棄待送亮度／取消 ON，再驗證 L。Shared Dark／Dark I-V 與最終 safe-shutdown 再次驗證。量測中光源故障觸發 Emergency；UI 鎖住開燈、調光、連線及換設備，保留 OFF 路徑。
-- Production safe-shutdown 增加 `gsp4h_light_off`，Runner／Pixel CSV gate 拒絕明確 False；未包含此欄位的歷史結果與既有 fake adapters 保持相容。既有 Relay 白光仍獨立用於 polarity，尚未加入 PL／Recipe 調光。
+- Production safe-shutdown 增加 `gsp4h_light_off`，Runner／Pixel CSV gate 拒絕明確 False；未包含此欄位的歷史結果與既有 fake adapters 保持相容。既有 Relay 白光仍獨立用於 polarity，PL／Recipe 調光經專用 Recipe ownership 路徑操作同一光源服務。
 - 共用原相機拍照入口、曝光／Gain 及影像輸出；一般影像 sidecar 增加 GSP4H requested/readback 診斷值，這些是設備設定而不是實測光強。
 
 ## 0. 雙語與中央錯誤架構
@@ -63,7 +82,7 @@ Runtime 語言切換由 `language_changed` 觸發集中 retranslation。所有 C
 3. `MainWindow` 建立相機控制器、SMU 連線／控制／監測服務與 Recipe Store。
 4. 主畫面從 Store 載入通過驗證的 Recipe；EL Matrix 的 Sample ID 與 Area 由各 Logical Channel 保存。
 5. 使用者確認無硬體動作的量測摘要後建立 immutable Measurement Snapshot，完整 preflight 在任何 OUTPUT ON／routing／capture 前彙整執行；worker 只讀 snapshot，主執行緒持續處理 Live View、Progress 與安全停止。
-6. worker 依序執行全 Channel polarity、verified all-off、一次 Shared Dark，再逐 Channel 執行 Dark I–V 與 EL Matrix；所有 exit path 共用 verified safe shutdown。
+6. worker 依序執行全 Channel polarity、verified all-off、逐 Channel 執行 Dark I–V、EL Matrix 與 PL，再拍攝匹配的 Shared Dark；所有 exit path 共用 verified safe shutdown。
 7. 只有 Runner 回傳 SMU OUTPUT OFF、routing OFF、White Light OFF、ownership released 全部成功後，才由 `pixel_csv_postprocessor.py` 從 RAW TIFF 產生 Pixel CSV；CSV 失敗不回寫或刪除硬體量測資料。
 
 ## 3. 分層與依賴方向
@@ -132,9 +151,9 @@ Camera Temperature Monitoring 的依賴與資料流固定為：
 
 | 模組 | 單一責任 |
 | --- | --- |
-| `recipe_store.py` | Recipe dataclass、schema v10、Channel／Matrix、明確舊版遷移／future rejection、Matrix safety 驗證與 Store |
+| `recipe_store.py` | Recipe dataclass、schema v15、Channel／Matrix／PL、明確舊版遷移／future rejection、Matrix safety 驗證與 Store |
 | `recipe_dialog.py` | Recipe 管理對話框外殼、頁面導航與穩定公開入口 |
-| `recipe_dialog_pages.py` | 四個設定頁與 widget 建構 |
+| `recipe_dialog_pages.py` | EL 等既有頁面與 widget 建構；PL 頁面由 recipe_pl_dialog.py 提供 |
 | `recipe_dialog_logic.py` | 表單與 Recipe 雙向綁定、CRUD、驗證、摘要、JSON 匯入／匯出 |
 
 `recipe_store.py` 即使較長仍維持單檔，因為 schema、遷移、驗證及時間估算共享相同資料不變條件。只有日後出現第二種獨立量測類型或 schema 遷移顯著增加時，才重新評估拆分。
@@ -157,7 +176,7 @@ Camera Temperature Monitoring 的依賴與資料流固定為：
 | `el_matrix_plan.py` | 無硬體依賴的固定順序、capture count、純曝光與 pre-run ETA |
 | `el_matrix_preflight.py` | SMU identity/VISA、Relay mapping、Camera capability/format、輸出與磁碟空間的聚合式 preflight |
 | `measurement_snapshot.py` | 遞迴 immutable Measurement Snapshot、canonical SHA-256 與原子落盤 |
-| `el_matrix_runner.py` | 全 Channel polarity → Shared Dark 一次 → 每 Channel Dark I–V → J → Gain → Exposure → Repeat；runtime watchdog 與共用 safe shutdown |
+| `el_matrix_runner.py` | 全 Channel polarity → 每 Channel Dark I–V → EL／PL 拍攝 → 匹配 Shared Dark；runtime watchdog 與共用 safe shutdown |
 | `measurement_output.py` | RAW TIFF、Footer JPG、逐張 JSON，以及 atomic Pixel CSV writer |
 | `pixel_csv_postprocessor.py` | verified safe-shutdown 後的 TIFF-based Pixel CSV、Shared Dark 配對、SHA-256 manifest、atomic status 與續作 |
 | `el_matrix_hardware.py` | runner 到既有 SMU／Relay／Polarity／Camera authority 的安全轉接 |
@@ -217,8 +236,8 @@ HID path 僅供當次連線使用，設定檔不保存 USB port、Windows locati
 ### 4.7 Offline viewing-only batch HDR
 
 `standalone/hdr_viewer/` 為獨立離線工具。`gui/offline_tools.py` 使用專案目前 Python 的
-`QProcess.startDetached` 啟動 module，主工具列只提供啟動入口，不載入 HDR 數值層、不取得
-相機／SMU／Relay ownership。亦支援根目錄與 standalone BAT。
+`QProcess.startDetached` 啟動 module，主工具列的啟動入口暫時隱藏。主程式不載入 HDR
+數值層、不取得離線工具的相機／SMU／Relay ownership。仍支援根目錄與 standalone BAT。
 
 - `scan.py`：TIFF/JSON inventory、metadata 驗證、MeasurementRunID／原量測資料夾辨識與
   run/sample/channel/commanded-J/Gain grouping；requested exposure 用於 Repeat bucket，actual exposure 用於逐張正規化。

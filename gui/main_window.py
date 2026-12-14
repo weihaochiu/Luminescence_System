@@ -23,6 +23,7 @@ from .emergency_manager import EmergencyManager
 from .general_settings_dialog import GeneralSettingsDialog
 from .instrument_state_manager import InstrumentStateManager
 from .log_export import LogExportController
+from .error_report import ErrorReportController
 from .main_window_devices import MainWindowDeviceMixin
 from .main_window_ui import MainWindowUIMixin
 from .main_window_measurement import attach_measurement_handlers
@@ -132,6 +133,9 @@ class MainWindow(QMainWindow, MainWindowUIMixin, MainWindowDeviceMixin):
         self.log_export = LogExportController(self, application_directory / "logs")
         self._build_central_ui()
         self._build_status_bar()
+        self.error_reports = ErrorReportController(
+            self, application_directory / "logs", application_directory / "error_reports",
+        )
         self._connect_signals()
         i18n.language_changed.connect(self._retranslate_application_shell)
         self._set_camera_controls_enabled(False)
@@ -267,7 +271,10 @@ class MainWindow(QMainWindow, MainWindowUIMixin, MainWindowDeviceMixin):
                    captures=counts["overall"])
             )
             blockers = []
-            if not self.controller.is_open: blockers.append(tr("camera.not_connected"))
+            imaging = self.selected_recipe.el_matrix.enabled or self.selected_recipe.pl.enabled
+            if imaging and not self.controller.is_open: blockers.append(tr("camera.not_connected"))
+            if self.selected_recipe.pl.enabled and not self.light_service.state.ready:
+                blockers.append(tr("recipe.pl.validation.light_disconnected"))
             if not self.smu_manager.is_connected: blockers.append(tr("smu.not_connected"))
             if not self.relay_controller.connected: blockers.append(tr("relay.not_connected"))
             if not self.measurement_path_edit.text().strip():

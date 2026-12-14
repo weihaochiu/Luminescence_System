@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 from dataclasses import asdict
+import math
 
 from .camera_capture_bridge import CameraCaptureBridge
 from .el_matrix_runner import CapturedFrame, interruptible_wait
@@ -169,6 +170,46 @@ class ELMatrixHardwareAdapter:
 
     def readback(self) -> Any:
         return self.control.recipe_readback()
+
+    def start_pl_light(self, settings: Any, check_cancel: Callable[[], None]) -> None:
+        self.output_off()
+        self.clear_routing()
+        if not self.relay.safe_white_light_off("recipe_pl"):
+            raise RuntimeError("White light OFF could not be verified for PL")
+        if self.light_service is None:
+            raise RuntimeError("PL light source is unavailable")
+        self.light_service.recipe_illumination(settings.light_channel, settings.light_intensity, check_cancel)
+
+    def prepare_pl_mode(self, channel: str, mode: str, settings: Any, check_cancel: Callable[[], None]) -> None:
+        self.output_off()
+        self.clear_routing()
+        if mode == "PL_SC":
+            self.route_channel(channel, check_cancel)
+            self.set_voltage(0.0, settings.current_compliance_ma)
+        elif mode != "PL_OC":
+            raise ValueError("Unknown PL circuit mode")
+        self.verify_pl_state(channel, mode, settings, check_cancel)
+
+    def verify_pl_state(self, channel: str, mode: str, settings: Any, check_cancel: Callable[[], None]) -> None:
+        check_cancel()
+        expected = relay_channel_id(channel) if mode == "PL_SC" else None
+        self.relay.verify_smu_output_channel_state(expected, "recipe_pl")
+        if mode == "PL_OC":
+            if not self.control.confirm_output_off_for_routing():
+                raise RuntimeError("PL-OC requires verified SMU OUTPUT OFF and open routing")
+        else:
+            reading = self.readback()
+            if not math.isfinite(reading.voltage_v) or not math.isfinite(reading.current_a):
+                raise RuntimeError("PL-SC returned non-finite electrical readback")
+            if abs(reading.voltage_v) > settings.voltage_protection_v:
+                raise RuntimeError("PL-SC voltage protection exceeded")
+            if abs(reading.current_a) * 1000 > settings.current_compliance_ma:
+                raise RuntimeError("PL-SC current protection exceeded")
+        self.light_service.recipe_illumination(settings.light_channel, settings.light_intensity,
+                                               check_cancel, verify_only=True)
+
+    def stop_pl_light(self) -> None:
+        self._verify_gsp4h_dark()
 
     def capture(
         self,

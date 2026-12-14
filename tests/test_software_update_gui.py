@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QMessageBox
 from core.i18n import Language, configure_i18n, set_language
-from core.release_info import load_history
+from core.release_info import load_history, version_tuple
 from core.software_update import UpdateOffer, atomic_json, PENDING_RECORD, INSTALL_RECORD
 from gui import __version__
 from gui.main_window import MainWindow
@@ -39,10 +39,11 @@ class UpdateDialogTests(unittest.TestCase):
         self.addCleanup(configure_i18n, None)
 
     def offer(self):
+        major, minor, _patch = version_tuple(__version__)
         return UpdateOffer("a" * 40, [
-            {"version": "1.12.0", "date": "2026-11-14", "changes": {
+            {"version": f"{major}.{minor + 2}.0", "date": "2026-11-14", "changes": {
                 "zh-TW": ["修正新版行為"], "en-US": ["Fix new behavior"]}},
-            {"version": "1.11.0", "date": "2026-11-13", "changes": {
+            {"version": f"{major}.{minor + 1}.0", "date": "2026-11-13", "changes": {
                 "zh-TW": ["增加前版功能"], "en-US": ["Add earlier feature"]}},
         ])
 
@@ -66,7 +67,7 @@ class UpdateDialogTests(unittest.TestCase):
         dialog = SoftwareUpdateDialog(self.window)
         dialog.checked(self.offer())
         self.assertTrue(dialog.install_button.isEnabled())
-        self.assertIn("1.12.0", dialog.status.text())
+        self.assertIn(self.offer().version, dialog.status.text())
         self.assertIn("修正新版行為", dialog.notes.toPlainText())
         self.assertIn("增加前版功能", dialog.notes.toPlainText())
         set_language(Language.EN_US, persist=False)

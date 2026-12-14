@@ -38,11 +38,13 @@ class ErrorDialog(QDialog):
         *,
         action_handlers: Mapping[str, Callable[[ErrorEvent], bool | None]] | None = None,
         error_center_opener: Callable[[str], None] | None = None,
+        report_opener: Callable[[ErrorEvent], None] | None = None,
     ) -> None:
         super().__init__(parent)
         self.error_event = event
         self._handlers = dict(action_handlers or {})
         self._error_center_opener = error_center_opener
+        self._report_opener = report_opener
         self.setObjectName("errorDialog")
         self.setMinimumWidth(620)
         self.resize(720, 560)
@@ -95,6 +97,10 @@ class ErrorDialog(QDialog):
         self.copy_button.clicked.connect(self.copy_diagnostics)
         self.details_button.clicked.connect(self.toggle_details)
         self.center_button.clicked.connect(self.open_error_center)
+        self.report_button = QPushButton()
+        self.report_button.setObjectName("reportErrorButton")
+        self.report_button.setVisible(report_opener is not None)
+        self.report_button.clicked.connect(self.open_report)
         self.action_status_label = QLabel()
         self.action_status_label.setObjectName("errorActionStatus")
         self.action_status_label.setWordWrap(True)
@@ -141,6 +147,7 @@ class ErrorDialog(QDialog):
         self.guidance_scroll.setWidget(guidance)
         layout.addWidget(self.guidance_scroll, 1)
         layout.addWidget(self.details_edit, 1)
+        layout.addWidget(self.report_button)
         layout.addWidget(self.action_status_label)
         layout.addLayout(button_row)
         self.setLayout(layout)
@@ -177,6 +184,7 @@ class ErrorDialog(QDialog):
             tr("common.details_hide") if self.details_edit.isVisible() else tr("common.details_show")
         )
         self.center_button.setText(tr("common.view_error_details"))
+        self.report_button.setText(tr("error_report.title"))
         action_keys = {
             "retry": "common.retry",
             "safe_shutdown": "common.safe_shutdown",
@@ -202,6 +210,10 @@ class ErrorDialog(QDialog):
         self.view_details_requested.emit(self.error_event.code)
         if self._error_center_opener is not None:
             self._error_center_opener(self.error_event.code)
+
+    def open_report(self) -> None:
+        if self._report_opener is not None:
+            self._report_opener(self.error_event)
 
     def _run_action(self, action: str) -> None:
         self.action_requested.emit(action, self.error_event)

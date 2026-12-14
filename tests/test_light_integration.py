@@ -194,6 +194,58 @@ class LightIntegrationTests(unittest.TestCase):
         self.registry.devices["COM6"].ignore.clear()
         self.assertTrue(service.verify_dark())
 
+    def test_recipe_light_uses_only_one_channel_and_preserves_manual_preferences(self):
+        service = self.service()
+        self.connect(service)
+        levels = service.levels
+        service.set_locked("recipe", True)
+        self.assertTrue(service.verify_dark())
+        service.recipe_illumination(2, 137, lambda: None)
+        self.assertEqual("H", service.state.mode)
+        self.assertEqual((0, 137, 0, 0), service.state.brightness)
+        self.assertEqual(levels, service.levels)
+        service.recipe_illumination(2, 137, lambda: None, verify_only=True)
+        self.assertTrue(service.verify_dark())
+        self.assertEqual("L", service.state.mode)
+
+    def test_recipe_light_rejects_unowned_and_emergency_locked_requests(self):
+        service = self.service()
+        self.connect(service)
+        with self.assertRaisesRegex(RuntimeError, "blocked"):
+            service.recipe_illumination(1, 137, lambda: None)
+        self.wait(lambda: not service.busy)
+        service.set_locked("recipe", True)
+        service.set_locked("emergency", True)
+        with self.assertRaisesRegex(RuntimeError, "blocked"):
+            service.recipe_illumination(1, 137, lambda: None)
+        self.wait(lambda: not service.busy)
+
+    def test_recipe_light_cancel_during_brightness_never_sends_on(self):
+        service = self.service()
+        self.connect(service)
+        service.set_locked("recipe", True)
+        self.assertTrue(service.verify_dark())
+        self.registry.block_command = b"SA0137#"
+        QTimer.singleShot(30, lambda: service.set_locked("emergency", True))
+        QTimer.singleShot(60, self.registry.release.set)
+        with self.assertRaises(RuntimeError):
+            service.recipe_illumination(1, 137, lambda: None)
+        self.wait(lambda: not service.busy)
+        self.assertNotIn(b"TH#", [command for _port, command in self.registry.commands])
+        self.assertEqual("L", service.state.mode)
+
+    def test_recipe_light_detects_another_channel_readback_during_pl(self):
+        service = self.service()
+        self.connect(service)
+        service.set_locked("recipe", True)
+        self.assertTrue(service.verify_dark())
+        service.recipe_illumination(2, 137, lambda: None)
+        self.registry.devices["COM6"].values[0] = 20
+        with self.assertRaisesRegex(RuntimeError, "verification"):
+            service.recipe_illumination(2, 137, lambda: None, verify_only=True)
+        self.wait(lambda: not service.busy)
+        self.assertEqual("L", service.state.mode)
+
     def test_close_zeroes_hardware_preserves_saved_values_and_stops_thread(self):
         service = self.service()
         self.connect(service)

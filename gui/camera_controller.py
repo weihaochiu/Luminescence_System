@@ -2356,8 +2356,10 @@ class CameraController(QObject):
             elif self._sdk_auto_exposure_mode is SDKAutoExposureMode.ONCE:
                 try:
                     self._disable_sdk_auto_exposure(require_readback=True)
-                except Exception:
+                except Exception as exc:
                     LOG.exception("Failed to disable SDK AE after convergence failure")
+                    self.auto_exposure_result.emit(False, self._format_error(tr("camera.error_stop_ae"), exc))
+                    return
                 self.auto_exposure_result.emit(
                     False, tr("camera.auto_exposure_not_converged")
                 )

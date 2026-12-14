@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from threading import Event
+from time import monotonic
 
 from PySide6.QtCore import QObject, QEventLoop, QThread, QTimer, Signal, Slot
 
@@ -27,6 +28,15 @@ class _SafetyRequest:
     expired: bool = False
 
 
+@dataclass
+class _RecipeRequest:
+    operation: str
+    values: tuple[int, int, int, int]
+    done: Event = field(default_factory=Event)
+    expired: bool = False
+    error: str = ""
+
+
 class LightService(QObject):
     changed = Signal()
     failed = Signal(str, str)
@@ -34,6 +44,7 @@ class LightService(QObject):
     request = Signal(object)
     dispose_worker = Signal()
     safety_request = Signal(object)
+    recipe_request = Signal(object)
     SAFETY_TIMEOUT_MS = 25000
 
     def __init__(self, path: Path, settings, parent=None, *, worker=None,
@@ -53,6 +64,7 @@ class LightService(QObject):
         self._dirty = False
         self._pending: dict[int, int] = {}
         self._safety: list[_SafetyRequest] = []
+        self._recipe_pending: _RecipeRequest | None = None
         self._off_pending = ""
         self._cancel = worker.cancel if worker is not None else Event()
         self._worker = worker
@@ -68,6 +80,7 @@ class LightService(QObject):
         self._save_timer.setInterval(200)
         self._save_timer.timeout.connect(self.save)
         self.safety_request.connect(self._accept_safety)
+        self.recipe_request.connect(self._accept_recipe)
         try:
             saved = self.store.load()
             if saved is None and legacy_path is not None and legacy_path.exists():
@@ -254,6 +267,17 @@ class LightService(QObject):
         self.busy = ""
         self.state = result.state
         self.error = result.error
+        request = self._recipe_pending
+        if request is not None and result.operation == request.operation:
+            self._recipe_pending = None
+            valid = (not request.expired and not result.error and not result.cancelled
+                     and self.locks == {"recipe"} and not self._off_pending and not self._safety
+                     and self.state.ready and self.state.mode == "H"
+                     and tuple(self.state.brightness) == request.values)
+            request.error = "" if valid else (result.error or "Recipe light readback/cancellation verification failed")
+            request.done.set()
+            if not valid:
+                self._queue_off("off")
         if result.scan is not None:
             self.scan_result = result.scan
             if not self.state.ready:
@@ -302,6 +326,72 @@ class LightService(QObject):
             return
         self._safety.append(request)
         self._queue_off(request.operation)
+
+    @Slot(object)
+    def _accept_recipe(self, request: _RecipeRequest) -> None:
+        if request.expired:
+            request.done.set()
+            return
+        if (self.locks != {"recipe"} or self.busy or self._recipe_pending is not None
+                or self._safety or self._off_pending or self._stopping or self._stopped
+                or not self.state.ready):
+            request.error = "Recipe light operation is blocked or the light is disconnected"
+            request.done.set()
+            return
+        self._discard()
+        self._cancel.clear()
+        self._recipe_pending = request
+        if not self._send(request.operation, **({"values": request.values} if request.operation == "enable" else {})):
+            self._recipe_pending = None
+            request.error = "Recipe light operation could not start"
+            request.done.set()
+
+    def recipe_illumination(self, channel: int, intensity: int, check_cancel, *, verify_only: bool = False) -> None:
+        """Serialize an owned single-channel PL operation through the existing worker.
+
+        Recipe values never overwrite the operator's saved manual brightness.
+        Every ON/refresh completes with fresh mode and four-channel readbacks.
+        """
+        if type(channel) is not int or channel not in range(1, 5) or type(intensity) is not int or not 0 <= intensity <= 255:
+            raise ValueError("PL requires one CH1–CH4 light with intensity 0–255")
+        values = tuple(intensity if index == channel else 0 for index in range(1, 5))
+        request = _RecipeRequest("refresh" if verify_only else "enable", values)
+        check_cancel()
+        self.recipe_request.emit(request)
+        deadline = monotonic() + self.SAFETY_TIMEOUT_MS / 1000
+        try:
+            if QThread.currentThread() == self.thread():
+                loop, timer = QEventLoop(), QTimer()
+                failure = []
+                def poll():
+                    try:
+                        check_cancel()
+                        if request.done.is_set() or monotonic() >= deadline:
+                            loop.quit()
+                    except Exception as exc:
+                        failure.append(exc)
+                        loop.quit()
+                timer.setInterval(10)
+                timer.timeout.connect(poll)
+                timer.start()
+                if not request.done.is_set():
+                    loop.exec()
+                timer.stop()
+                if failure:
+                    raise failure[0]
+            else:
+                while not request.done.wait(0.05) and monotonic() < deadline:
+                    check_cancel()
+            check_cancel()
+            if not request.done.is_set():
+                raise TimeoutError("Recipe light operation timed out")
+            if request.error:
+                raise RuntimeError(request.error)
+        except Exception:
+            request.expired = True
+            self._cancel.set()
+            self.safety_request.emit(_SafetyRequest("off"))
+            raise
 
     def _finish_safety(self, ok: bool) -> None:
         requests, self._safety = self._safety, []

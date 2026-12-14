@@ -26,6 +26,7 @@ from .measurement_output import (
     sha256_file,
 )
 from .recipe_roi import crop_channel_frame, validate_channel_rois
+from .recipe_pl_runner import PLRunnerMixin
 from .measurement_execution_plan import build_measurement_execution_plan
 from .measurement_snapshot import (
     build_el_matrix_snapshot,
@@ -141,15 +142,25 @@ class _RuntimeETA:
             0.0, plan.estimate().total_time_s - self.remaining_exposure_s
             - self.remaining_captures * self.observed_overhead_s,
         )
-        self.unresolved_conditions = plan.auto_unresolved_conditions
+        self.unresolved_conditions = len(plan.unresolved_auto) if plan.mixed else plan.auto_unresolved_conditions
         self._dark_count = plan.capture_counts()["shared_dark"]
         self._condition_bound_s = sum(plan.exposures_ms) / 1000.0
         self._dark_exposure_s = (self._dark_count * self._condition_bound_s / len(plan.exposures_ms)
-                                 if plan.matrix.exposure_mode == "auto" else 0.0)
+                                 if plan.exposures_ms and plan.matrix.exposure_mode == "auto" else 0.0)
+        if plan.mixed:
+            self._dark_exposure_s = self._mixed_dark_budget()
+
+    def _mixed_dark_budget(self) -> float:
+        from .recipe_ae_stops import upper_exposures_ms
+        if not self.plan.matrix.dark_frame_enabled:
+            return 0.0
+        return (sum(exposure / 1000 * repeat for (_gain, exposure), repeat in self.plan.resolved_dark_profiles.items())
+                + sum(sum(upper_exposures_ms(settings.auto_exposure_stops, settings.auto_max_exposure_ms))
+                      / 1000 * settings.repeat for settings in self.plan.unresolved_auto))
 
     @property
     def estimate_mode(self) -> str:
-        if self.plan.matrix.exposure_mode != "auto":
+        if not self.plan.mixed and self.plan.matrix.exposure_mode != "auto":
             return "matrix"
         return "auto_upper_bound" if self.unresolved_conditions else "auto_resolved"
 
@@ -166,8 +177,21 @@ class _RuntimeETA:
         self.begin_fixed(exposure_s + self.observed_overhead_s)
 
     def resolve_auto_exposure(self, exposure_s: float,
-                              profiles: Mapping[tuple[int, float], Any]) -> None:
+                              profiles: Mapping[tuple[int, float], Any], settings: Any = None) -> None:
         """Replace this condition's EL/Dark bounds as soon as AE resolves."""
+        if self.plan.mixed:
+            from .recipe_ae_stops import upper_exposures_ms
+            settings = settings or self.plan.matrix
+            maximum_s = sum(upper_exposures_ms(settings.auto_exposure_stops, settings.auto_max_exposure_ms)) / 1000
+            self.plan.resolve_condition(settings, profiles)
+            self.unresolved_conditions = len(self.plan.unresolved_auto)
+            dark_count = self.plan.capture_counts()["shared_dark"]
+            dark_exposure_s = self._mixed_dark_budget()
+            self.remaining_captures += dark_count - self._dark_count
+            self.remaining_exposure_s = max(0.0, self.remaining_exposure_s
+                + dark_exposure_s - self._dark_exposure_s - settings.repeat * (maximum_s - exposure_s))
+            self._dark_count, self._dark_exposure_s = dark_count, dark_exposure_s
+            return
         self.unresolved_conditions = max(0, self.unresolved_conditions - 1)
         self.plan.auto_dark_profiles = tuple(profiles)
         self.plan.auto_unresolved_conditions = self.unresolved_conditions
@@ -213,7 +237,7 @@ def _execution_order(recipe: Recipe) -> list[dict[str, Any]]:
     return build_measurement_execution_plan(recipe).to_dict()["steps"]
 
 
-class ELMatrixRunner:
+class ELMatrixRunner(PLRunnerMixin):
     def __init__(
         self,
         recipe: Recipe,
@@ -296,6 +320,7 @@ class ELMatrixRunner:
         self._shared_dark_frames: dict[tuple[int, float], list[np.ndarray]] = {}
         self._auto_dark_profiles: dict[tuple[int, float], dict[str, Any]] = {}
         self._active_ae_metadata: dict[str, Any] = {}
+        self._active_capture_settings = self.plan.matrix
 
     def check_cancel(self) -> None:
         if self.is_cancel_requested():
@@ -459,12 +484,12 @@ class ELMatrixRunner:
         applicable = [channel.channel for channel in self.plan.channels]
         dark_total = self.plan.estimate().shared_dark_captures
         dark_index = 0
-        profiles = (tuple(self._auto_dark_profiles) if self.plan.matrix.exposure_mode == "auto"
-                    else tuple((gain, exposure) for gain in self.plan.gains_percent
-                               for exposure in self.plan.exposures_ms))
-        for gain, exposure in profiles:
+        profiles = self.plan.resolved_dark_profiles
+        dark_total = sum(profiles.values())
+        self._active_capture_settings = self.plan.matrix
+        for (gain, exposure), repeats in profiles.items():
             self._active_ae_metadata = self._auto_dark_profiles.get((gain, exposure), {})
-            for repeat_index in range(1, self.plan.repeat + 1):
+            for repeat_index in range(1, repeats + 1):
                 dark_index += 1
                 capture = MatrixCapture(
                     measurement_type="DARK",
@@ -479,7 +504,7 @@ class ELMatrixRunner:
                     gain_percent=gain,
                     exposure_ms=exposure,
                     repeat_index=repeat_index,
-                    repeat_total=self.plan.repeat,
+                    repeat_total=repeats,
                     channel_capture_index=dark_index,
                     channel_capture_total=dark_total,
                     overall_index=self._completed + 1,
@@ -540,7 +565,7 @@ class ELMatrixRunner:
             ))
             self.hardware.output_off()
 
-        channel_capture_total = self.plan.estimate().el_per_channel
+        channel_capture_total = self.plan.estimate().el_per_channel + self.plan.pl_per_channel
         channel_completed = 0
         failure = None
         try:
@@ -604,11 +629,14 @@ class ELMatrixRunner:
                     }
                     self._auto_dark_profiles.update(condition_metadata)
                     self._eta.finish_fixed()
-                    self._eta.resolve_auto_exposure(sum(bracket_us) / 1_000_000.0, self._auto_dark_profiles)
+                    self._eta.resolve_auto_exposure(sum(bracket_us) / 1_000_000.0,
+                        condition_metadata if self.plan.mixed else self._auto_dark_profiles)
                     self._phase("Auto Exposure", tr("recipe.estimate_ae_locked"), channel, channel_index)
                 else:
                     profiles = tuple((gain, exposure) for gain in self.plan.gains_percent
                                      for exposure in self.plan.exposures_ms)
+                    self._active_ae_metadata = {}
+                self.plan.register_dark_profiles(profiles, self.plan.repeat)
                 for gain, exposure in profiles:
                     if self.plan.matrix.exposure_mode == "auto":
                         self._active_ae_metadata = condition_metadata[(gain, exposure)]
@@ -639,6 +667,7 @@ class ELMatrixRunner:
                 self.check_cancel()
                 self.hardware.output_off()
                 self._output_started = None
+            self._run_pl_channel(channel, channel_index)
         except Exception as exc:
             failure = exc
             raise
@@ -742,11 +771,13 @@ class ELMatrixRunner:
         self._emit_capture_progress(capture, channel, in_progress=True)
         frame = self.hardware.capture(
             capture.exposure_ms, capture.gain_percent,
-            self.recipe.el_matrix.capture_timeout_s, self.check_cancel,
+            (max([settings.capture_timeout_s for _mode, settings in self.recipe.pl.modes()]
+                 + ([self.recipe.el_matrix.capture_timeout_s] if self.recipe.el_matrix.enabled else [20.0]))
+             if capture.measurement_type == "DARK" else self._active_capture_settings.capture_timeout_s), self.check_cancel,
         )
         self.check_cancel()
         self.report_frame(frame.image)
-        readback = self.hardware.readback() if capture.measurement_type == "EL" else None
+        readback = self.hardware.readback() if capture.measurement_type in {"EL", "PL_SC"} else None
         timestamp = capture_timestamp(frame.timestamp)
         metadata = self._metadata(capture, channel, applicable_channels, frame, readback, timestamp)
         folder, stem = self._output_location(capture, channel)
@@ -773,6 +804,22 @@ class ELMatrixRunner:
         for name, pixels, target in products:
             self.check_cancel()
             product_metadata = dict(metadata)
+            if capture.measurement_type != "DARK":
+                from .scientific_dn import mean_effective_dn
+                try:
+                    product_metadata["CaptureROIMeanDN"] = mean_effective_dn(
+                        pixels, int(metadata["SensorBitDepth"]), int(metadata.get("ContainerBitDepth", 16)),
+                        metadata["RawValueAlignment"])
+                    product_metadata["CaptureROIMeanPercent"] = (100 * product_metadata["CaptureROIMeanDN"]
+                        / ((1 << int(metadata["SensorBitDepth"])) - 1))
+                except (KeyError, TypeError, ValueError):
+                    product_metadata["CaptureROIMeanDN"] = None
+                    product_metadata["CaptureROIMeanPercent"] = None
+                if product_metadata.get("RecipeAEStatus") == "FallbackClosestDN":
+                    LOG.warning("RECIPE_AE_FALLBACK_CAPTURE channel=%s mode=%s reason=%s best_dn=%s actual_dn=%s exposure_ms=%s gain=%s",
+                        capture.channel, capture.measurement_type, product_metadata.get("RecipeAEFallbackReason"),
+                        product_metadata.get("RecipeAEBestMeanDN"), product_metadata["CaptureROIMeanDN"],
+                        capture.exposure_ms, capture.gain_percent)
             if name is not None:
                 product_metadata.update({
                     "Channel": name, "SampleID": self.sample_ids[name],
@@ -888,6 +935,15 @@ class ELMatrixRunner:
                              "PolarityFactor": polarity["polarity_factor"],
                              "Jsc": polarity.get("Jsc"), "Voc": polarity.get("Voc"),
                              "PolarityTimestamp": polarity.get("polarity_timestamp")})
+        if capture.measurement_type in {"PL_OC", "PL_SC"}:
+            metadata.update({"PLCircuit": "OC" if capture.measurement_type == "PL_OC" else "SC",
+                "PLLightChannel": self.recipe.pl.light_channel, "PLLightIntensity": self.recipe.pl.light_intensity,
+                "PLLightStabilizationS": self.recipe.pl.light_stabilization_s,
+                "PLCircuitStabilizationS": self.recipe.pl.circuit_stabilization_s,
+                "PLVoltageProtectionV": self.recipe.pl.voltage_protection_v,
+                "CurrentComplianceMa": self.recipe.pl.current_compliance_ma if capture.measurement_type == "PL_SC" else None,
+                "RecipeExposureMode": "auto", "RecipeAEGainMode": self._active_capture_settings.auto_gain_mode,
+                "RecipeAEConverged": self._active_ae_metadata.get("RecipeAEConverged", True)})
         return metadata
 
     def _output_location(self, capture: MatrixCapture,
@@ -899,6 +955,12 @@ class ELMatrixRunner:
                 f"E{exposure}_R{capture.repeat_index}"
             )
         safe_sample = sanitize_filename(self.sample_ids[channel.channel])
+        if capture.measurement_type in {"PL_OC", "PL_SC"}:
+            mode = capture.measurement_type
+            return self.run_directory / f"{channel.channel}_{safe_sample}" / mode, (
+                f"N{capture.overall_index:06d}_{safe_sample}_{channel.channel}_{mode}_"
+                f"LCH{self.recipe.pl.light_channel}_I{self.recipe.pl.light_intensity}_"
+                f"G{capture.gain_percent}_E{exposure}_R{capture.repeat_index}")
         if capture.output_mode == "voltage":
             electrical = "V" + sanitize_filename(
                 format_voltage_number(float(capture.commanded_voltage_v))

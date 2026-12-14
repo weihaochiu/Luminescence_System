@@ -21,12 +21,14 @@ from core.i18n import tr
 
 from .recipe_dialog_logic import RecipeDialogLogicMixin
 from .recipe_dialog_pages import RecipeDialogPagesMixin
+from .recipe_pl_dialog import PLRecipeDialogMixin
 from .recipe_store import Recipe, RecipeStore
 
 
 class RecipeManagerDialog(
     QDialog,
     RecipeDialogPagesMixin,
+    PLRecipeDialogMixin,
     RecipeDialogLogicMixin,
 ):
     """Dialog shell and stable public entry point for Recipe management."""
@@ -87,6 +89,7 @@ class RecipeManagerDialog(
         self.tabs.addTab(self._build_basic_tab(), tr("recipe.tab_basic"))
         self.tabs.addTab(self._build_polarity_dark_iv_tab(), tr("recipe.tab_polarity_dark"))
         self.tabs.addTab(self._build_el_matrix_tab(), tr("recipe.tab_matrix"))
+        self.tabs.addTab(self._build_pl_tab(), tr("recipe.pl.tab"))
         self.tabs.addTab(self._build_output_tab(), tr("recipe.tab_output"))
 
         self.execution_tree = QTreeWidget()

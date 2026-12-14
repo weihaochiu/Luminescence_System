@@ -368,4 +368,6 @@ def begin_recipe_ae(controller: Any, settings: dict[str, Any], state: dict[str, 
     }
     verify_recipe_ae_configuration(controller, state["result_metadata"])
     state["started_at"] = monotonic()
+    if "active_check" in state and not state["active_check"]():
+        raise TimeoutError("Recipe AE request expired before native AE start")
     controller._start_native_auto_exposure(mode, configure_parameters=False)

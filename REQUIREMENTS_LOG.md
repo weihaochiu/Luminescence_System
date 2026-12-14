@@ -1,5 +1,41 @@
 # Requirements Log
 
+## RECIPE-PL-001 — PL-OC／SC 與 AE 最接近 DN 備援（2026-12-14）
+
+- 使用者逐項確認後實作：EL 後新增 PL 分頁，單光源 CH／強度、開燈與切換等待（各預設 1 秒）、OC Relay 全斷開、SC 接通目前通道並以 SMU 輸出 0 V，PL 同頁設定保護。
+- EL／PL 有獨立拍攝開關及停用反灰；EL、PL-OC、PL-SC 的曝光參數與 AE 獨立，共用 EL 預覽設定的待測通道 ROI。PL 單獨拍攝仍先用 EL 設定 ROI。
+- 舊檔缺少 PL 時關閉 PL，EL 預設維持開啟；schema 15。EL／PL 都關閉時可只執行 Dark I–V／極性量測。
+- 每待測通道依啟用項目執行 Dark I–V → EL → PL-OC → PL-SC；PL 完成後關燈。共用 Dark 設定移至輸出分頁，全部影像完成後依實際曝光／Gain 去重，拍足各組最大 Repeat，保留 ROI／解析度／Repeat 匹配。
+- AE 未收斂／逾時且設備與候選正常時，使用本次有效影格中最接近目標 DN 的曝光／Gain；記錄 FallbackClosestDN、原因、最佳 DN、候選參數與正式影像 DN，不冒充收斂成功。無有效候選、通訊、設定、復原及安全異常仍停止。
+- 本次不開發或修正 HDR。開工既有 HDR／Email 錯誤回報修改保留，原始 staged／unstaged 與未追蹤內容另保存於 local/recipe_pl_20261213 的本機快照；不混入自動提交／推送。
+- 詳細規格與硬體驗收範圍：[RECIPE_PL_CAPTURE.md](docs/RECIPE_PL_CAPTURE.md)。完整 `.venv\Scripts\python.exe -m unittest discover -s tests -v`：1051 項中 1050 通過、1 因 Windows symlink 權限略過，0 failed／0 errors，原生 exit 0。紀錄：`local/recipe_pl_20261213/full_tests.log`。版號／歷史／manifest、編譯與差異檢查通過；已檢視 EL／PL 啟用及停用、SC 參數與共用 Dark 六張 Qt 畫面。實機驗收仍待完成。
+
+## ERROR-EMAIL-002 — 設定預設收件信箱（2026-11-23）
+
+- 驗證完成：相關測試 88 項，87 通過、1 略過；完整測試 1026 項，1025 通過、1 因 Windows symlink 權限略過，原生 Python exit 0。紀錄：`local/error_report_recipient_related_20261120.log`、`local/error_report_recipient_full_20261121.log` 與 `local/error_report_recipient_exit_20261121.txt`。
+
+- 使用者指定錯誤回報收件信箱為 `Weihao.chiu@gmail.com`；修正版號 1.11.1。
+- 無設定或保存值為空白時自動帶入此地址，保留已保存的其他地址與使用者修改欄位的能力；不登入帳號、不自動寄信。
+- 維持既有未提交修改與 staged 狀態，停止自動 commit／push。
+
+## ERROR-EMAIL-001 — 通用 Email 錯誤報告與複製附件（2026-11-20）
+
+- 最終驗證：相關測試 87 項，86 通過、1 因 Windows symlink 權限略過；完整測試 1025 項，1024 通過、1 略過，原生 Python exit 0。紀錄：`local/error_report_related_20261120.log`、`local/error_report_full_verified_20261120.log`、`local/error_report_full_exit_20261120.txt`。中英文視窗已以離線模擬截圖檢查；尚未以真實信箱寄送。新增 GUI 測試在 Qt runtime 存活時清理視窗與剪貼簿，避免退出階段的原生異常。
+
+- 使用者要求以「錯誤編號.zip」打包 log、出錯畫面、錯誤代碼，提供已填好標題／內文／附件的郵件，並支援複製至自行開啟的任意郵件軟體。
+- 新功能版號 1.11.0。ErrorEvent 有獨立 event_id；錯誤視窗、錯誤中心 Session History 及設定選單均可準備回報。相同錯誤代碼以獨立時間資料夾隔離，不覆蓋舊 ZIP。
+- 回報介面讓使用者先自行登入慣用信箱；收件者可編輯並保存，未猜測私人收件地址。程式不取得密碼、郵件 API 憑證、不呼叫寄送。
+- 在 GUI 收到事件時保留應用程式畫面與近期有界 log，捕捉時間與缺失原因明載；不把回報按鈕點擊後的新畫面冒充故障畫面。保留 20 筆／圖片總計 32 MiB；每筆近期 log 最多 262144 字元。磁碟 log 在壓縮時收集、遮蔽常見憑證、每檔 2 MiB／總計 8 MiB／32 檔，記錄截斷與缺失；不修改原始檔。
+- 使用者可預覽／排除截圖、編輯訊息、複製收件者／標題／內文／ZIP 檔案、開啟報告資料夾。ZIP 與 email.txt 保存在 AppData error_reports；可另建內含 ZIP 的 email.eml。
+- mailto 不保證自動附件；.eml 不保證可編輯。若郵件軟體不支援，使用複製或附加檔案路徑。只表示草稿已準備／開啟，不宣稱已寄送。收集資料／啟動郵件皆不得操作硬體。
+- 開工時 main 已有既有 HDR／文件未提交內容，保留 staged 狀態並停止自動 commit／push；本次未建立 branch 或 PR。真實信箱登入、檔案貼上與寄送仍需現場驗收。
+
+## HDR-FOLLOWUP-001 — HDR 相關追蹤暫時關閉（2026-11-19）
+
+- 使用者指示：「關於 HDR 的都先關閉」。所有 HDR 專屬 issue／待辦暫時關閉，移出目前 follow 清單，待使用者明確要求後再重啟。
+- 範圍包含 HDR-VIEW-001、真實 EL 資料驗收、HDR 校正／定量升級、主程式 HDR 入口，以及既有 5 個 staged HDR 修改的提交／發佈追蹤；CLQ-001 僅暫緩 HDR 分析相關部分，其餘相機線性驗收繼續追蹤。
+- 此狀態代表暫緩，不代表驗收通過；既有實作、測試結果與歷史需求保留。既有 staged 修改保留原狀，本次僅更新需求紀錄。
+
 ## RELEASE-REVIEW-001 — Recipe AE／GUI 更新整合推送檢查（2026-11-14）
 
 - 使用者授權重新檢查兩部分程式，確認無問題後推送 GitHub main。複查 native AE 啟動／事件隔離／設定還原，以及更新版本來源、固定 SHA 下載、雜湊驗證、安全關機交接、安裝與失敗復原，未發現需阻擋本次發佈的問題。
@@ -61,6 +97,7 @@
 
 ## HDR-VIEW-001 — Offline batch HDR viewer (2026-10-09)
 
+- Current status (2026-11-19): temporarily closed/deferred by user; removed from active follow-up under HDR-FOLLOWUP-001. Real EL dataset acceptance is deferred, not passed.
 - Requested: standalone viewing-only HDR generation, launched by a main toolbar button; choose a folder and recursively discover EL TIFF/JSON captures.
 - Group by MeasurementRunID, SampleID, Channel, commanded current density and Gain. Average repeats at each exposure; never combine runs or gains. Missing run IDs may use an identifiable original run folder; ambiguous inputs are excluded with reasons.
 - Generate one HDR result per eligible condition (at least two distinct exposures), with float32 uncalibrated TIFF, 16-bit tone-mapped TIFF, PNG, JSON provenance and batch CSV. Preserve source files and exclude generated output on subsequent scans.

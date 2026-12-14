@@ -338,7 +338,7 @@ class GuiTests(unittest.TestCase):
             self.wait_done(window)
             self.assertFalse(window.isVisible())
 
-    def test_main_toolbar_launches_independent_process_and_retranslates(self):
+    def test_main_toolbar_hdr_entry_is_hidden_and_launcher_is_preserved(self):
         from PySide6.QtCore import QSettings
         from core.i18n import Language, configure_i18n, set_language
         from gui.main_window import MainWindow
@@ -350,13 +350,16 @@ class GuiTests(unittest.TestCase):
                 window = MainWindow()
             try:
                 self.assertIn(window.offline_viewer_action, window.main_toolbar.actions())
+                self.assertFalse(window.offline_viewer_action.isVisible())
                 with patch("gui.offline_tools.QProcess.startDetached", return_value=(True, 123)) as start:
                     window.offline_viewer_action.trigger()
                     self.assertEqual(["-m", "standalone.hdr_viewer.main"], start.call_args.args[1])
                 set_language(Language.EN_US, persist=False)
                 self.assertEqual("Generate HDR", window.offline_viewer_action.text())
+                self.assertFalse(window.offline_viewer_action.isVisible())
                 set_language(Language.ZH_TW, persist=False)
                 self.assertEqual("HDR 生成", window.offline_viewer_action.text())
+                self.assertFalse(window.offline_viewer_action.isVisible())
             finally:
                 window.close()
                 configure_i18n(None)

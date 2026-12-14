@@ -23,10 +23,11 @@ def estimate_required_bytes(
     channel_rois: Mapping[str, Any] | None = None,
 ) -> int:
     pixels = max(1, int(width)) * max(1, int(height))
-    counts = ELMatrixPlan(
+    plan = ELMatrixPlan(
         recipe,
         global_safety=global_safety,
-    ).capture_counts()
+    )
+    counts = plan.capture_counts()
     captures = counts["overall"]
     # RAW TIFF + annotated JPEG + metadata and manifest allowance.
     per_capture = pixels * 6 + 16_384
@@ -46,7 +47,7 @@ def estimate_required_bytes(
     # One physical Shared Dark produces a cropped file set for EVERY channel.
     # Include those additional files rather than estimating acquisition count
     # alone, even when ROIs overlap or each covers the entire source image.
-    products_per_channel = counts["el_per_channel"] + counts["shared_dark"]
+    products_per_channel = counts["el_per_channel"] + plan.pl_per_channel + counts["shared_dark"]
     bytes_per_pixel = 6
     if recipe.output.export_pixel_csv:
         bytes_per_pixel += 36 * selected
@@ -68,10 +69,19 @@ def collect_preflight_errors(
     current_camera: Mapping[str, Any],
     output_root: str | Path,
     global_safety: Any | None = None,
+    light_metadata: Mapping[str, Any] | None = None,
 ) -> list[str]:
     errors = list(recipe.validate(global_safety))
     if errors:
         return errors
+    if recipe.pl.enabled:
+        light = light_metadata or {}
+        if (not light.get("connected") or light.get("mode_readback") not in {"H", "L"}
+                or len(light.get("brightness_readback", [])) != 4
+                or any(value is None for value in light.get("brightness_readback", []))):
+            errors.append(tr("recipe.pl.validation.light_disconnected"))
+        from .recipe_pl import validate_pl_camera
+        errors.extend(validate_pl_camera(recipe, dict(current_camera)))
     if not smu_metadata.get("connected"):
         errors.append(tr("preflight.smu_disconnected"))
     if not smu_metadata.get("supported"):
@@ -99,44 +109,45 @@ def collect_preflight_errors(
     except Exception as exc:
         errors.append(tr("preflight.relay_mapping_unverified", detail=exc))
 
-    if not camera_connected:
-        errors.append(tr("preflight.camera_disconnected"))
-    if current_camera.get("ScientificMeasurementReady") is not True:
-        errors.append(tr("preflight.camera_scientific_unverified"))
-    exposure_range = current_camera.get("exposure_range_us")
-    gain_range = current_camera.get("gain_range")
-    axes = effective_matrix_capture_axes(recipe)
-    if recipe.el_matrix.exposure_mode == "auto":
-        if (current_camera.get("AutoExposureROIVerified") is not True
-                or current_camera.get("SDKAutoExposurePolicy") is None
-                or current_camera.get("AutoExposureMinGain") is None
-                or current_camera.get("AutoExposureMaxGain") is None):
-            errors.append(tr("recipe.validation.ae_capability"))
-    if not exposure_range:
-        errors.append(tr("preflight.camera_exposure_capability_missing"))
-    else:
-        low, high = float(exposure_range[0]), float(exposure_range[1])
-        if recipe.el_matrix.exposure_mode == "auto":
-            from .recipe_ae_stops import native_baseline_range_us
-            try:
-                native_baseline_range_us(recipe.el_matrix.auto_exposure_stops,
-                                  recipe.el_matrix.auto_max_exposure_ms, exposure_range)
-            except ValueError:
-                errors.append(tr("recipe.validation.auto_stops"))
-        if any(not low <= value * 1000.0 <= high for value in axes.exposures_ms):
-            errors.append(tr("preflight.camera_exposure_out_of_range", low=f"{low:g}", high=f"{high:g}"))
-    if not gain_range:
-        errors.append(tr("preflight.camera_gain_capability_missing"))
-    else:
-        low, high = int(gain_range[0]), int(gain_range[1])
-        if recipe.el_matrix.exposure_mode == "auto":
-            from .camera_exposure import SDK_AUTO_EXPOSURE_MAX_GAIN_PERCENT
-            high = min(high, SDK_AUTO_EXPOSURE_MAX_GAIN_PERCENT)
-        if any(not low <= value <= high for value in axes.gains_percent):
-            errors.append(tr("preflight.camera_gain_out_of_range", low=low, high=high))
-    for key in ("ResolutionId", "Resolution", "PixelFormat", "BitDepth", "ContainerDtype"):
-        if current_camera.get(key) != camera_snapshot.get(key):
-            errors.append(tr("preflight.camera_snapshot_mismatch", key=key, snapshot=repr(camera_snapshot.get(key)), current=repr(current_camera.get(key))))
+    if recipe.el_matrix.enabled or recipe.pl.modes():
+        if not camera_connected:
+            errors.append(tr("preflight.camera_disconnected"))
+        if current_camera.get("ScientificMeasurementReady") is not True:
+            errors.append(tr("preflight.camera_scientific_unverified"))
+        exposure_range = current_camera.get("exposure_range_us")
+        gain_range = current_camera.get("gain_range")
+        axes = effective_matrix_capture_axes(recipe)
+        if (recipe.el_matrix.enabled and recipe.el_matrix.exposure_mode == "auto") or recipe.pl.modes():
+            if (current_camera.get("AutoExposureROIVerified") is not True
+                    or current_camera.get("SDKAutoExposurePolicy") is None
+                    or current_camera.get("AutoExposureMinGain") is None
+                    or current_camera.get("AutoExposureMaxGain") is None):
+                errors.append(tr("recipe.validation.ae_capability"))
+        if not exposure_range:
+            errors.append(tr("preflight.camera_exposure_capability_missing"))
+        else:
+            low, high = float(exposure_range[0]), float(exposure_range[1])
+            if recipe.el_matrix.enabled and recipe.el_matrix.exposure_mode == "auto":
+                from .recipe_ae_stops import native_baseline_range_us
+                try:
+                    native_baseline_range_us(recipe.el_matrix.auto_exposure_stops,
+                                      recipe.el_matrix.auto_max_exposure_ms, exposure_range)
+                except ValueError:
+                    errors.append(tr("recipe.validation.auto_stops"))
+            if any(not low <= value * 1000.0 <= high for value in axes.exposures_ms):
+                errors.append(tr("preflight.camera_exposure_out_of_range", low=f"{low:g}", high=f"{high:g}"))
+        if not gain_range:
+            errors.append(tr("preflight.camera_gain_capability_missing"))
+        else:
+            low, high = int(gain_range[0]), int(gain_range[1])
+            if recipe.el_matrix.enabled and recipe.el_matrix.exposure_mode == "auto":
+                from .camera_exposure import SDK_AUTO_EXPOSURE_MAX_GAIN_PERCENT
+                high = min(high, SDK_AUTO_EXPOSURE_MAX_GAIN_PERCENT)
+            if any(not low <= value <= high for value in axes.gains_percent):
+                errors.append(tr("preflight.camera_gain_out_of_range", low=low, high=high))
+        for key in ("ResolutionId", "Resolution", "PixelFormat", "BitDepth", "ContainerDtype"):
+            if current_camera.get(key) != camera_snapshot.get(key):
+                errors.append(tr("preflight.camera_snapshot_mismatch", key=key, snapshot=repr(camera_snapshot.get(key)), current=repr(current_camera.get(key))))
 
     root = Path(output_root)
     try:
