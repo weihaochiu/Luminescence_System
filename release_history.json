@@ -2,6 +2,20 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.13.0",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "Recipe、EL 定位及左側手動輸出先自動判斷極性；Voc 或 Jsc 過低時顯示四張 N-I-P／P-I-N 紅黑線接線圖，確認後依選擇的方向繼續原操作。",
+          "選圖期間保持 SMU 與白光關閉；取消、停止或緊急關閉不會啟動正式輸出。量測紀錄保留原始數值、低訊號原因、接線選項與確認時間。其他量測品質及硬體異常仍停止。"
+        ],
+        "en-US": [
+          "Recipe, EL ROI illumination and manual output first detect polarity automatically. Low Voc or Jsc opens four N-I-P/P-I-N red/black wiring diagrams; confirmation resumes the original operation with the selected direction.",
+          "SMU output and white light remain off while selecting. Cancel, Stop and Emergency OFF prevent formal output. Records retain measured values, the low-signal reason, wiring choice and confirmation time; other measurement quality and hardware failures still stop."
+        ]
+      }
+    },
+    {
       "version": "1.12.2",
       "date": "2026-12-14",
       "changes": {

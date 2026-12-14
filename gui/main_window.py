@@ -33,6 +33,7 @@ from .recipe_dialog import RecipeManagerDialog
 from .recipe_store import Recipe, RecipeStore
 from .polarity_settings import PolaritySettingsStore
 from .polarity_settings_dialog import PolaritySettingsDialog
+from .polarity_wiring import PolarityWiringBridge
 from .relay_controller import RelayController, RelayService
 from .main_window_relay import attach_relay_handlers
 from .main_window_light import attach_light_handlers
@@ -76,6 +77,8 @@ class MainWindow(QMainWindow, MainWindowUIMixin, MainWindowDeviceMixin):
         )
         self.temperature_chart = CameraTemperatureChart(self)
         self.smu_manager = SMUManager(self)
+        self.polarity_wiring_bridge = PolarityWiringBridge(self)
+        self.smu_manager.control.wiring_selector = self.polarity_wiring_bridge.select
         self.instrument_state_manager = InstrumentStateManager(
             self.smu_manager.control, parent=self
         )

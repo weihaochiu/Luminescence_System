@@ -1,0 +1,170 @@
+"""Operator wiring selection shared by Recipe and Manual output workers."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from threading import Event
+from typing import Callable
+
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import (
+    QApplication, QButtonGroup, QDialog, QDialogButtonBox, QGridLayout, QLabel,
+    QRadioButton, QVBoxLayout, QWidget,
+)
+
+from core.i18n import tr
+from .polarity_measurement import PolarityMeasurementResult
+
+
+@dataclass(frozen=True)
+class WiringChoice:
+    key: str
+    structure: str
+    red_layer: str
+    factor: int
+
+    @property
+    def black_layer(self) -> str:
+        return "P" if self.red_layer == "N" else "N"
+
+
+WIRING_CHOICES = (
+    WiringChoice("nip_red_n", "N-I-P", "N", -1),
+    WiringChoice("nip_red_p", "N-I-P", "P", 1),
+    WiringChoice("pin_red_n", "P-I-N", "N", -1),
+    WiringChoice("pin_red_p", "P-I-N", "P", 1),
+)
+
+
+@dataclass
+class WiringRequest:
+    result: PolarityMeasurementResult
+    channel: str
+    done: Event = field(default_factory=Event)
+    cancelled: Event = field(default_factory=Event)
+    choice: str | None = None
+
+
+class WiringDiagram(QWidget):
+    """Resolution-independent drawings keep contacts and labels exact."""
+
+    def __init__(self, choice: WiringChoice, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.choice = choice
+        self.setMinimumSize(300, 140)
+        self.setAccessibleName(f"{choice.structure}: {tr('polarity.wiring.connections', red=choice.red_layer, black=choice.black_layer)}")
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(self.width() / 340, self.height() / 150)
+        painter.fillRect(0, 0, 340, 150, QColor("#ffffff"))
+        painter.setFont(QFont("Arial", 17, QFont.Weight.Bold))
+        colors = {"N": "#9bd5f5", "I": "#eeeeee", "P": "#ffd29b"}
+        for index, layer in enumerate(self.choice.structure.split("-")):
+            y = 12 + index * 42
+            painter.setPen(QPen(QColor("#202020"), 2))
+            painter.setBrush(QColor(colors[layer]))
+            painter.drawRect(18, y, 125, 42)
+            painter.drawText(18, y, 125, 42, Qt.AlignmentFlag.AlignCenter, layer)
+            if layer == "I":
+                continue
+            red = layer == self.choice.red_layer
+            painter.setPen(QPen(QColor("#dc2626" if red else "#171717"), 5))
+            painter.drawLine(145, y + 21, 245, y + 21)
+            painter.setBrush(QColor("#ffffff"))
+            painter.drawEllipse(241, y + 16, 10, 10)
+            painter.setFont(QFont("Arial", 11))
+            painter.drawText(258, y, 80, 42, Qt.AlignmentFlag.AlignVCenter,
+                             tr("polarity.wiring.red" if red else "polarity.wiring.black"))
+            painter.setFont(QFont("Arial", 17, QFont.Weight.Bold))
+        painter.end()
+
+
+class PolarityWiringDialog(QDialog):
+    def __init__(self, request: WiringRequest, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setWindowTitle(tr("polarity.wiring.title"))
+        self.setMinimumWidth(720)
+        layout = QVBoxLayout(self)
+        key, args = request.result.failure_translation()
+        for text in (tr("polarity.wiring.channel", channel=request.channel),
+                     tr(key, **args), tr("polarity.wiring.instructions")):
+            label = QLabel(text)
+            label.setWordWrap(True)
+            layout.addWidget(label)
+        grid = QGridLayout()
+        self.choices = QButtonGroup(self)
+        self.choices.setExclusive(True)
+        for index, choice in enumerate(WIRING_CHOICES):
+            card = QWidget()
+            card_layout = QVBoxLayout(card)
+            radio = QRadioButton(f"{index + 1}. {choice.structure} — " + tr(
+                "polarity.wiring.connections", red=choice.red_layer, black=choice.black_layer))
+            self.choices.addButton(radio, index)
+            card_layout.addWidget(radio)
+            card_layout.addWidget(WiringDiagram(choice))
+            grid.addWidget(card, index // 2, index % 2)
+        layout.addLayout(grid)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("polarity.wiring.continue"))
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("polarity.wiring.cancel"))
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
+        self.choices.idToggled.connect(lambda _id, checked: self.buttons.button(
+            QDialogButtonBox.StandardButton.Ok).setEnabled(checked or self.choices.checkedId() >= 0))
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout.addWidget(self.buttons)
+
+    @property
+    def selected_wiring(self) -> str | None:
+        index = self.choices.checkedId()
+        return WIRING_CHOICES[index].key if index >= 0 else None
+
+
+class PolarityWiringBridge(QObject):
+    requested = Signal(object)
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.dialogs: set[PolarityWiringDialog] = set()
+        self.requested.connect(self._show, Qt.ConnectionType.QueuedConnection)
+
+    def select(self, result: PolarityMeasurementResult, channel: str,
+               check_cancel: Callable[[], None]) -> str | None:
+        request = WiringRequest(result, channel)
+        check_cancel()
+        self.requested.emit(request)
+        try:
+            while not request.done.wait(0.05):
+                check_cancel()
+            check_cancel()
+            return request.choice
+        finally:
+            request.cancelled.set()
+
+    @Slot(object)
+    def _show(self, request: WiringRequest) -> None:
+        if request.cancelled.is_set():
+            return
+        dialog = PolarityWiringDialog(request, QApplication.activeModalWidget() or self.parent())
+        self.dialogs.add(dialog)
+        timer = QTimer(dialog)
+        timer.setInterval(50)
+        timer.timeout.connect(lambda: dialog.reject() if request.cancelled.is_set() else None)
+
+        def finished(code: int) -> None:
+            timer.stop()
+            if code == QDialog.DialogCode.Accepted and not request.cancelled.is_set():
+                request.choice = dialog.selected_wiring
+            request.done.set()
+            self.dialogs.discard(dialog)
+            dialog.deleteLater()
+
+        dialog.finished.connect(finished)
+        dialog.destroyed.connect(lambda: request.done.set())
+        timer.start()
+        # Keep Stop / Emergency controls available while awaiting the operator.
+        dialog.setWindowModality(Qt.WindowModality.NonModal)
+        dialog.show()
+        dialog.raise_()

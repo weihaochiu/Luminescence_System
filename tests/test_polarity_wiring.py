@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import os
+import threading
+import time
+import unittest
+from dataclasses import replace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtWidgets import QApplication, QDialogButtonBox, QWidget
+from gui.measurement_worker import MeasurementCancelled
+from gui.polarity_measurement import PolarityMeasurementResult, SampleStatistics
+from gui.polarity_wiring import WIRING_CHOICES, PolarityWiringBridge, PolarityWiringDialog, WiringRequest
+from gui.smu_control import SMUOwnership
+from tests import test_smu_manual_sequence as sequence
+
+
+def low_result():
+    settings = sequence.ManualSMUSequenceTests.sampling_settings()
+    return PolarityMeasurementResult(
+        "INVALID", None, SampleStatistics((-1.0,), -1.0, 0, 0, 0, "median"),
+        SampleStatistics((0.0001,), 0.0001, 0, 0, 0, "median"),
+        settings.snapshot(), "Voc below minimum",
+    )
+
+
+class WiringControlTests(unittest.TestCase):
+    def setUp(self):
+        self.h = sequence.ManualSMUSequenceTests()
+        self.h.setUp()
+        self.control, self.driver = self.h.control, self.h.driver
+        self.driver.voc_v = 0.0001
+
+    def tearDown(self):
+        self.h.tearDown()
+
+    def manual(self, mode="CC"):
+        return self.control.request_manual_output_sequence(
+            "Ch1", mode, 0.006 if mode == "CC" else 0.8,
+            2.0 if mode == "CC" else 0.02, 2.0,
+            self.h.select_channel, self.h.verify_channel, self.h.clear_channels,
+            lambda: self.h.events.append("LIGHT_ON"),
+            lambda: self.h.events.append("LIGHT_OFF"), self.h.sampling_settings(),
+        )
+
+    def recipe(self):
+        return self.control.recipe_polarity_measurement(
+            self.h.sampling_settings(), 2.0, channel="CH2",
+            light_on=lambda: self.h.events.append("LIGHT_ON"),
+            light_off=lambda: self.h.events.append("LIGHT_OFF"),
+            check_cancel=lambda: None, wait_ms=lambda _: None, status=lambda _: None,
+        )
+
+    def test_manual_all_wirings_both_source_modes_and_audit(self):
+        for mode in ("CC", "CV"):
+            for choice in WIRING_CHOICES:
+                with self.subTest(mode=mode, choice=choice.key):
+                    def select(result, channel, check):
+                        check()
+                        self.assertFalse(self.driver.output)
+                        self.assertEqual("Ch1", channel)
+                        self.assertEqual("LIGHT_OFF", self.h.events[-1])
+                        return choice.key
+                    self.control.wiring_selector = select
+                    self.assertTrue(self.manual(mode))
+                    self.h.wait_until(lambda: not self.control.is_busy)
+                    self.assertTrue(self.driver.output)
+                    level = 0.006 if mode == "CC" else 0.8
+                    compliance = 2.0 if mode == "CC" else 0.02
+                    self.assertIn((mode, level * choice.factor, compliance), self.h.events)
+                    saved = self.control.last_manual_polarity_snapshot
+                    self.assertEqual(choice.key, saved["manual_wiring"])
+                    self.assertEqual("MANUAL_WIRING", saved["polarity_source"])
+                    self.assertEqual("INVALID", saved["automatic_validity_result"])
+                    self.assertEqual(0.0001, saved["Voc"]["representative"])
+                    self.assertTrue(saved["manual_confirmed_at"])
+                    self.assertTrue(self.control.request_manual_off())
+                    self.h.wait_for_abort()
+
+    def test_recipe_all_wirings_both_source_modes_and_audit(self):
+        for choice in WIRING_CHOICES:
+            for mode in ("CC", "CV"):
+                with self.subTest(choice=choice.key, mode=mode):
+                    self.control.acquire_recipe()
+                    self.control.wiring_selector = lambda result, channel, check: choice.key
+                    result = self.recipe()
+                    self.assertEqual(choice.factor, result["polarity_factor"])
+                    self.assertEqual("COMPLETED", result["polarity_check_status"])
+                    self.assertEqual("INVALID", result["automatic_validity_result"])
+                    self.assertIn("Voc", result["failure_reason"])
+                    level = 0.006 if mode == "CC" else 0.8
+                    actual = self.control.recipe_output(mode, level, 2 if mode == "CC" else .02)
+                    self.assertEqual(level * choice.factor, actual)
+                    self.control.safe_shutdown(SMUOwnership.RECIPE)
+
+    def test_low_jsc_and_both_low_also_prompt(self):
+        for voc in (0.8, 0.0001):
+            self.driver.voc_v = voc
+            self.driver.jsc_current_a = -0.0000001
+            calls = []
+            self.control.wiring_selector = lambda result, channel, check: calls.append(result) or "nip_red_p"
+            self.assertTrue(self.manual())
+            self.h.wait_until(lambda: not self.control.is_busy)
+            self.assertEqual(1, len(calls))
+            self.assertTrue(self.driver.output)
+            self.control.request_manual_off()
+            self.h.wait_for_abort()
+
+    def test_auto_success_never_prompts(self):
+        self.driver.voc_v = 0.8
+        self.control.wiring_selector = lambda *args: self.fail("Unexpected prompt")
+        self.assertTrue(self.manual())
+        self.h.wait_until(lambda: not self.control.is_busy)
+        self.assertTrue(self.driver.output)
+        self.assertEqual("AUTOMATIC", self.control.last_manual_polarity_snapshot["polarity_source"])
+
+    def test_manual_cancel_never_enables_formal_output(self):
+        self.control.wiring_selector = lambda *args: None
+        self.assertTrue(self.manual())
+        self.h.wait_for_abort()
+        self.assertFalse(self.driver.output)
+        self.assertEqual(2, self.driver.output_on_attempts)
+        self.assertIsNone(self.h.active_channel)
+
+    def test_recipe_cancel_is_cancellation(self):
+        self.control.acquire_recipe()
+        self.control.wiring_selector = lambda *args: None
+        with self.assertRaises(MeasurementCancelled):
+            self.recipe()
+        self.assertFalse(self.driver.output)
+        self.assertIsNone(self.control.polarity.factor)
+
+    def test_recipe_selected_direction_obeys_asymmetric_limits(self):
+        self.control.acquire_recipe()
+        self.control.wiring_selector = lambda *args: "nip_red_n"
+        self.recipe()
+        self.control.safety.limits = replace(self.control.safety.limits, minimum_voltage_v=-.1)
+        with self.assertRaises(ValueError):
+            self.control.recipe_output("CV", .8, .02)
+        self.assertFalse(self.driver.output)
+        self.assertEqual(2, self.driver.output_on_attempts)
+
+    def test_light_off_failure_after_selection_prevents_output(self):
+        self.control.acquire_recipe()
+        self.control.wiring_selector = lambda *args: "nip_red_p"
+        calls = []
+        def light_off():
+            calls.append(1)
+            if len(calls) == 3:
+                raise RuntimeError("White light OFF unconfirmed")
+        with self.assertRaisesRegex(RuntimeError, "White light"):
+            self.control.recipe_polarity_measurement(
+                self.h.sampling_settings(), 2, channel="CH1", light_on=lambda: None,
+                light_off=light_off, check_cancel=lambda: None,
+                wait_ms=lambda _: None, status=lambda _: None,
+            )
+        self.assertFalse(self.driver.output)
+        self.assertIsNone(self.control.polarity.factor)
+
+    def test_stale_manual_answer_after_stop_or_emergency_is_rejected(self):
+        for emergency in (False, True):
+            if emergency:
+                self.h.tearDown()
+                self.h.setUp()
+                self.control, self.driver = self.h.control, self.h.driver
+                self.driver.voc_v = .0001
+            entered, release = threading.Event(), threading.Event()
+            def select(*args):
+                entered.set()
+                release.wait(2)
+                return "nip_red_p"
+            self.control.wiring_selector = select
+            self.manual()
+            self.assertTrue(entered.wait(2))
+            if emergency:
+                self.control.request_emergency_off()
+            else:
+                self.control.request_manual_off()
+            release.set()
+            self.h.wait_until(lambda: not self.control.is_busy)
+            self.assertFalse(self.driver.output)
+            self.assertEqual(2, self.driver.output_on_attempts)
+
+    def test_routing_changed_during_selection_blocks_output(self):
+        def select(*args):
+            self.h.active_channel = "Ch2"
+            return "nip_red_p"
+        self.control.wiring_selector = select
+        self.manual()
+        self.h.wait_for_abort()
+        self.assertFalse(self.driver.output)
+        self.assertEqual(2, self.driver.output_on_attempts)
+
+    def test_other_failures_never_prompt(self):
+        for failure in ("communication", "variation", "sign", "off", "invalid", "nan"):
+            with self.subTest(failure=failure):
+                prompts = []
+                self.control.wiring_selector = lambda *args: prompts.append(args) or "nip_red_p"
+                self.driver.fail_measurement = failure == "communication"
+                self.driver.unconfirm_after_temporary_on = failure == "off"
+                self.driver.voc_v = .8
+                self.driver.jsc_current_a = .002 if failure == "invalid" else -.002
+                self.driver.jsc_samples = {
+                    "variation": [-.001, -.001, -.005, -.001, -.001],
+                    "sign": [-.002, .002, -.002, -.002, -.002],
+                    "nan": [float("nan")],
+                }.get(failure, [])
+                self.control.acquire_recipe()
+                with self.assertRaises(Exception):
+                    self.recipe()
+                self.assertEqual([], prompts)
+                self.assertFalse(self.driver.output)
+                # Recreate after intentionally latched hardware failures.
+                self.driver.unconfirm_after_temporary_on = False
+                self.h.tearDown()
+                self.h.setUp()
+                self.control, self.driver = self.h.control, self.h.driver
+
+    def test_invalid_choice_and_output_change_block_resume(self):
+        for choice in ("invalid", "nip_red_p"):
+            self.control.acquire_recipe()
+            def select(*args):
+                if choice != "invalid":
+                    self.driver.query_returns_unknown = True
+                return choice
+            self.control.wiring_selector = select
+            with self.assertRaises(Exception):
+                self.recipe()
+            self.assertEqual(2, self.driver.output_on_attempts)
+            self.driver.query_returns_unknown = False
+            self.h.tearDown()
+            self.h.setUp()
+            self.control, self.driver = self.h.control, self.h.driver
+            self.driver.voc_v = .0001
+
+
+class WiringDialogTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_selection_required_and_mapping_exact(self):
+        dialog = PolarityWiringDialog(WiringRequest(low_result(), "Ch1"))
+        self.assertIsNone(dialog.selected_wiring)
+        self.assertFalse(dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled())
+        for index, expected in enumerate(("nip_red_n", "nip_red_p", "pin_red_n", "pin_red_p")):
+            self.assertEqual((-1, 1, -1, 1)[index], WIRING_CHOICES[index].factor)
+            dialog.choices.button(index).click()
+            self.assertEqual(expected, dialog.selected_wiring)
+            self.assertTrue(dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled())
+            self.assertEqual(1, sum(button.isChecked() for button in dialog.choices.buttons()))
+        dialog.close()
+
+    def pump(self, predicate):
+        deadline = time.monotonic() + 2
+        while not predicate() and time.monotonic() < deadline:
+            self.app.processEvents()
+            time.sleep(.005)
+        self.assertTrue(predicate())
+
+    def test_bridge_confirm_from_gui_thread(self):
+        parent = QWidget()
+        bridge = PolarityWiringBridge(parent)
+        answers = []
+        thread = threading.Thread(target=lambda: answers.append(bridge.select(low_result(), "Ch3", lambda: None)))
+        thread.start()
+        self.pump(lambda: bool(bridge.dialogs))
+        dialog = next(iter(bridge.dialogs))
+        dialog.choices.button(2).click()
+        dialog.accept()
+        thread.join(2)
+        self.assertEqual(["pin_red_n"], answers)
+        parent.close()
+
+    def test_bridge_cancellation_closes_dialog_and_rejects_late_answer(self):
+        parent = QWidget()
+        bridge = PolarityWiringBridge(parent)
+        cancelled = threading.Event()
+        errors = []
+        def check():
+            if cancelled.is_set():
+                raise MeasurementCancelled()
+        def run():
+            try:
+                bridge.select(low_result(), "Ch4", check)
+            except MeasurementCancelled:
+                errors.append("cancelled")
+        thread = threading.Thread(target=run)
+        thread.start()
+        self.pump(lambda: bool(bridge.dialogs))
+        cancelled.set()
+        self.pump(lambda: not bridge.dialogs)
+        thread.join(2)
+        self.assertEqual(["cancelled"], errors)
+        parent.close()

@@ -353,3 +353,10 @@ V1.5.1 修正 Manual 實體座標、矛盾 readback 復歸、verified shutdown�
 - Windows 實機驗證：RisingCam 連線、Live View、曝光／Gain、一般拍攝、VISA 掃描與 B2900 安全連線。
 - Ruler calibration：scale/scale-bar math、missing/false/noisy tick robust fit、OCR sequence outlier、0/30/90/135/180/270° synthetic ruler、no-ruler/no-tick/OCR-unavailable failure regression；synthetic 結果不可替代實際相機＋鐵尺 acceptance。
 - 涉及 SMU 輸出的版本必須另建硬體模擬、錯誤注入與緊急停止測試；race test 使用 Event／Barrier 控制 timing，不以 sleep 猜測 configure 與 OUTPUT ON 的時序，也不能只依賴 GUI 手動測試。
+
+
+### 低訊號極性接線備援（V1.13.0）
+
+`SMUControlManager._resolve_low_signal_polarity()` 同時供 Manual worker 與 Recipe polarity 使用，僅在有效樣本代表值低於門檻時呼叫 `PolarityWiringBridge.select()`。主執行緒建立四圖單選視窗，工作執行緒透過 Event 等待並每 50 ms 檢查取消；等待不持有 I/O lock，Stop／Emergency 可立即使請求失效。GUI 不直接操作儀器。
+
+四張圖以 QPainter 繪製，與 WiringChoice 的層序、線色及 factor 共用資料來源。確認前後驗證 OUTPUT OFF 與 operation owner，Manual／Recipe adapter 再驗證 routing；取消 Recipe 使用 MeasurementCancelled，Manual 走既有安全停止。原始 Jsc／Voc／settings／failure_reason 保留，手動選擇及確認時間附加在結果；來源標記 MANUAL_WIRING，automatic_validity_result 保持 INVALID，不將低訊號宣稱成有效自動量測。

@@ -80,7 +80,10 @@ class ELMatrixHardwareAdapter:
                 milliseconds / 1000.0, check_cancel
             ),
             status=self.status,
+            channel=channel.channel,
         )
+        check_cancel()
+        self.relay.verify_smu_output_channel_state(route_id, "el_matrix_polarity_complete")
         payload["logical_channel"] = channel.channel
         return payload
 

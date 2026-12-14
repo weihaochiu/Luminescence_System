@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from enum import Enum
 import logging
@@ -20,6 +20,7 @@ from .smu_base import SMUDevice, SMUDriver, SMUFaultIdentity
 from .polarity_measurement import (
     PolarityFailureCategory,
     PolarityMeasurementError,
+    PolarityMeasurementResult,
     PolarityMeasurementService,
 )
 from .polarity_settings import PolarityMeasurementSettings
@@ -222,6 +223,9 @@ class SMUControlManager(QObject):
         super().__init__(parent)
         self.polarity = polarity or PolarityService()
         self.polarity_measurement = PolarityMeasurementService()
+        self.wiring_selector: Callable[
+            [PolarityMeasurementResult, str, Callable[[], None]], str | None
+        ] | None = None
         self.safety = safety or SMUSafetyService()
         self._driver: SMUDriver | None = None
         self._ownership = SMUOwnership.IDLE
@@ -811,6 +815,11 @@ class SMUControlManager(QObject):
                         ),
                         status=self.manual_sequence_status.emit,
                     )
+                measured = self._resolve_low_signal_polarity(
+                    measured, channel_id,
+                    lambda: self._check_manual_generation(generation),
+                    SMUOwnership.MANUAL, verified_light_off,
+                )
                 result = ManualPolarityResult(
                     state=PolarityState(measured.state),
                     factor=measured.factor,
@@ -1222,6 +1231,7 @@ class SMUControlManager(QObject):
             if self._recipe_cancel_latch.is_set():
                 raise SMUInterlockError("Recipe output is blocked by a handover request")
             physical = self.polarity.to_physical(requested)
+        self.safety.validate(mode, physical, compliance)
         with self._io_lock:
             driver = self._required_driver()
             self._raise_if_output_blocked(SMUOwnership.RECIPE)
@@ -1284,6 +1294,7 @@ class SMUControlManager(QObject):
                     "with OUTPUT ON"
                 )
             physical = self.polarity.to_physical(requested)
+        self.safety.validate(mode, physical, compliance)
         with self._io_lock:
             driver = self._required_driver()
             with self._output_enable_lock:
@@ -1421,6 +1432,7 @@ class SMUControlManager(QObject):
         check_cancel: Callable[[], None],
         wait_ms: Callable[[int], None],
         status: Callable[[str], None],
+        channel: str = "",
     ) -> dict[str, Any]:
         """Run Jsc/Voc for one routed Recipe channel and replace its factor."""
 
@@ -1441,6 +1453,11 @@ class SMUControlManager(QObject):
                 wait_ms=wait_ms,
                 status=status,
             )
+        result = self._resolve_low_signal_polarity(
+            result, channel, check_cancel, SMUOwnership.RECIPE, light_off,
+        )
+        check_cancel()
+        self._raise_if_output_blocked(SMUOwnership.RECIPE)
         if result.factor is None:
             raise SMUInterlockError(
                 "Invalid polarity measurement: "
@@ -1459,6 +1476,56 @@ class SMUControlManager(QObject):
             "polarity_timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
         })
         return payload
+
+    def _resolve_low_signal_polarity(
+        self, result: PolarityMeasurementResult, channel: str,
+        check_cancel: Callable[[], None], owner: SMUOwnership,
+        light_off: Callable[[], None],
+    ) -> PolarityMeasurementResult:
+        """Wait without holding I/O locks; reject stale selections before output."""
+        selector = self.wiring_selector
+        if selector is None or not result.needs_wiring_selection:
+            return result
+
+        def check_active() -> None:
+            check_cancel()
+            self._raise_if_output_blocked(owner)
+            with self._lock:
+                self._ensure_normal_output_allowed_locked()
+                if self._ownership is not owner:
+                    raise _SMUEmergencyAbort("Polarity wiring selection no longer owns SMU")
+
+        def verify_off() -> None:
+            check_active()
+            with self._io_lock:
+                if self._query_output_or_latch(
+                    self._required_driver(), "polarity wiring selection"
+                ) is not False:
+                    raise SMUInterlockError("Wiring selection requires confirmed OUTPUT OFF")
+
+        verify_off()
+        light_off()
+        selection = selector(result, channel, check_active)
+        check_active()
+        if selection is None:
+            if owner is SMUOwnership.RECIPE:
+                from .measurement_worker import MeasurementCancelled
+                raise MeasurementCancelled()
+            raise _SMUEmergencyAbort("Polarity wiring selection cancelled")
+        from .polarity_wiring import WIRING_CHOICES
+        choice = next((item for item in WIRING_CHOICES if item.key == selection), None)
+        if choice is None:
+            raise SMUInterlockError("Unknown polarity wiring selection")
+        verify_off()
+        light_off()
+        check_active()
+        resolved = replace(
+            result, state="NORMAL" if choice.factor == 1 else "REVERSED",
+            factor=choice.factor, manual_wiring=choice.key,
+            manual_confirmed_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+        )
+        LOG.info("POLARITY_MANUAL_WIRING channel=%s result=%s", channel, resolved.to_dict())
+        return resolved
 
     def safe_shutdown(
         self,

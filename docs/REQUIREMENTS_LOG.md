@@ -664,3 +664,11 @@
 - 完成職責導向模組化；未改變量測安全邊界。
 - 建立架構文件與本需求紀錄。
 - 將相機溫度趨勢、metadata、log 與獨立模組列為已確認待實作需求。
+
+
+### SMU-LOW-SIGNAL-001－低訊號四圖接線備援（V1.13.0）
+
+- 使用者需求：Recipe、自動 EL 定位與左側手動輸出先自動判極性，Voc／Jsc 過低時四圖單選後接續原操作。
+- 實作：共用控制層在成功完成安全關閉且僅低代表值造成無極性結果時，透過 GUI bridge 顯示四圖；紅接 N 對應 −1、紅接 P 對應 +1（紅 HI／黑 LO）。
+- 驗收：四種接線對 CV／CC 的方向一致；原輸出大小與 compliance 不變；選圖未確認不輸出，取消／Stop／Emergency OFF 不接受過期選擇。每通道獨立、每次操作重測；自動成功不彈窗，其他異常不開放選圖。
+- 原始自動量測結果保持可查，新增 polarity_source、manual_wiring、manual_confirmed_at、automatic_validity_result。既有 polarity.enabled=false 行為保留。

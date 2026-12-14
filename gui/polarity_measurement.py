@@ -36,6 +36,14 @@ class PolarityMeasurementResult:
     voc_v: SampleStatistics
     settings_snapshot: dict[str, Any]
     failure_reason: str = ""
+    manual_wiring: str = ""
+    manual_confirmed_at: str = ""
+
+    @property
+    def needs_wiring_selection(self) -> bool:
+        return self.factor is None and self.failure_translation()[0].startswith(
+            "polarity.error.low_signal_"
+        )
 
     def failure_translation(self) -> tuple[str, dict[str, object]]:
         """Describe failed limits using the settings captured for this measurement."""
@@ -63,6 +71,10 @@ class PolarityMeasurementResult:
             "validity_result": "VALID" if self.factor is not None else "INVALID",
             "failure_reason": self.failure_reason,
             "settings_snapshot": self.settings_snapshot,
+            "polarity_source": "MANUAL_WIRING" if self.manual_wiring else "AUTOMATIC",
+            "manual_wiring": self.manual_wiring or None,
+            "manual_confirmed_at": self.manual_confirmed_at or None,
+            "automatic_validity_result": "INVALID" if self.manual_wiring or self.factor is None else "VALID",
         }
 
 
