@@ -10,6 +10,7 @@ import re
 from typing import Any
 
 from core.i18n import tr
+from .settings_validation import model_errors
 
 LOG = logging.getLogger(__name__)
 
@@ -61,7 +62,11 @@ class RelaySettings:
         return next((item for item in self.groups if item.group_id == group_id), None)
 
     def validate(self) -> list[str]:
-        errors: list[str] = []
+        errors = model_errors(self, path="relay")
+        if errors:
+            return errors
+        if not (0 <= self.vid <= 65535 and 0 <= self.pid <= 65535) or not self.product.strip():
+            errors.append(tr("settings.validation.field", field="relay.device"))
         numbers = [item.number for item in self.channels]
         if sorted(numbers) != list(range(1, 9)):
             errors.append(tr("relay.validation.channels_complete"))
@@ -134,6 +139,25 @@ class RelaySettings:
                 if not isinstance(item, dict) or type(item.get("enabled", True)) is not bool:
                     raise ValueError(f"Relay {section} entry requires a boolean enabled value")
         device = source.get("device", {})
+        if not isinstance(device, dict):
+            raise ValueError("Relay device must be an object")
+        for name in ("vid", "pid"):
+            value = device.get(name, getattr(defaults, name))
+            if type(value) is not int or not 0 <= value <= 65535:
+                raise ValueError(f"Invalid Relay device {name}")
+        if not isinstance(device.get("product", defaults.product), str):
+            raise ValueError("Relay product must be text")
+        for section, model in (("channels", RelayChannel), ("groups", RelayGroup)):
+            for item in source.get(section, []):
+                if errors := model_errors(item, raw=True, model_type=model, path=f"relay.{section}"):
+                    raise ValueError("; ".join(errors))
+        numbers = [item.get("number") for item in source.get("channels", [])]
+        if any(type(n) is not int or n not in range(1, 9) for n in numbers) or len(numbers) != len(set(numbers)):
+            raise ValueError("Invalid or duplicate Relay channel numbers")
+        if "smu_output_channels" in source:
+            mapping = source["smu_output_channels"]
+            if not isinstance(mapping, dict) or any(type(v) is not int or not isinstance(k, str) for k, v in mapping.items()):
+                raise ValueError("Relay routing requires text channel keys and integer relay numbers")
         raw_channels = source.get("channels", [])
         channel_by_number = {
             int(item.get("number", 0)): RelayChannel(

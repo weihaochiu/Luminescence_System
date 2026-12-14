@@ -1,6 +1,7 @@
 """Stable stdlib bootstrap used by run.bat; recover before importing GUI code."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,11 @@ def read_record(path: Path) -> dict:
 
 def quarantine(path: Path, error: Exception) -> None:
     target = path.with_name(path.name + ".invalid-" + uuid.uuid4().hex)
-    path.replace(target)
+    try:
+        path.replace(target)
+    except OSError as exc:
+        print(f"Cannot quarantine update record; retained at {path}: {exc}; original error: {error}")
+        return
     print(f"Invalid update record preserved at {target}: {error}")
 
 
@@ -49,6 +54,19 @@ def validated_job(record: dict, root: Path, updates: Path) -> Path:
     helper = job.parent / "helper"
     if helper.is_symlink() or helper.resolve().parent != job.parent.resolve():
         raise ValueError("Invalid update helper directory")
+    expected = payload.get("helper_files")
+    names = {"__init__.py", "software_update.py", "release_info.py", "update_runner.py"}
+    if not isinstance(expected, dict) or set(expected) != names or (helper / "core").is_symlink():
+        raise ValueError("Missing or invalid helper integrity record")
+    for name in names:
+        source = helper / "core" / name
+        if source.is_symlink() or source.resolve().parent != (helper / "core").resolve():
+            raise ValueError("Invalid helper file")
+        digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+        if digest != expected[name]:
+            raise ValueError(f"Update helper integrity mismatch: {name}")
+    if set(p.name for p in (helper / "core").glob("*.py")) != names:
+        raise ValueError("Unexpected update helper code")
     return job.resolve()
 
 
@@ -81,8 +99,10 @@ def main() -> int:
         try:
             job = validated_job(read_record(pending), root, updates)
         except (OSError, ValueError, KeyError, TypeError) as exc:
-            quarantine(pending, exc)
-            environment["LUMINESCENCE_SKIP_AUTOCONNECT"] = "1"
+            # Retain the marker on every launch. Merely disabling automatic
+            # connections cannot make a possibly half-applied tree safe.
+            print(f"Update recovery cannot be verified; application start blocked. Preserve {pending}: {exc}")
+            return 2
         else:
             result = subprocess.run([sys.executable, "-m", "core.update_runner", "--job", str(job), "--recover"],
                                     cwd=job.parent / "helper", check=False)

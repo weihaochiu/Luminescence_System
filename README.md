@@ -17,6 +17,8 @@ Dark 等待時間可調整，並不保證所有材料的 persistence 已消失�
 
 V1.14.4 起 metadata 明示前置 Dark 與未校正 persistence，記錄 runner 內極性、AE 及 Dark 移除／恢復激發歷史；逐項核對與限制見 [Muse V4 核對](docs/MUSE_REVIEW_V4.md)。關閉等待前先請求安全 OFF，worker 等待最多 2 秒後拒絕關閉；設定復原存檔保留 `.damaged-*` 原始檔。
 
+V1.14.5 起未啟用模式中的無效 Recipe 參數也需要修正；Dark 實際曝光容許 1 μs 刻度差異，Gain 仍須完全相同。更新 pending 紀錄損壞會阻擋程式啟動，復原失敗保持設備操作停用；請保留 journal，確認相關程序停止後由維護人員復原，勿手動刪除紀錄略過保護。
+
 ## 影像與量測紀錄
 
 - 科學主檔是 MONO16 TIFF，保留原始容器 DN、有效位深與對齊資訊；RGB 預覽／PNG／JPG footer 是顯示用途。

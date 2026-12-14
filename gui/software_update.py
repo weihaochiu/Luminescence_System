@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QTextBrowser, QVBoxLayout,
 )
 
+from core.error_context import sanitize_text
 from core.i18n import i18n, tr
 from core.release_info import ROOT, format_changes, load_history, version_tuple
 from core.software_update import (
@@ -285,7 +286,15 @@ def notify_update_startup(window) -> None:
                 window.close()
             return
         timer.stop()
-        result = read_json(path)
+        try:
+            result = read_json(path)
+            if result.get("status") not in {"success", "rolled_back"}:
+                raise ValueError(str(result.get("detail", result.get("status", "unknown"))))
+        except Exception as exc:
+            window.setEnabled(False)
+            QMessageBox.critical(window, tr("update.title"),
+                                 tr("update.recovery_failed", detail=sanitize_text(exc), path=str(path.parent)))
+            return
         window.setEnabled(True)
         message = tr("update.finished" if result["status"] == "success" else "update.restored",
                      version=__version__)

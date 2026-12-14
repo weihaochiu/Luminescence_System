@@ -1501,5 +1501,7 @@
   "preflight.recipe_watchdog_warning": "預估總時間（{estimate} 秒）超過 Recipe watchdog（{limit} 秒）。AE 預估為上界，請檢查量測安排及安全上限。",
   "preflight.output_watchdog_warning": "預估單次輸出區間（{estimate} 秒）超過輸出 watchdog（{limit} 秒），請檢查曝光、AE、Repeat 與安定等待設定。",
   "settings.recovery_detail": "設定檔 {path}：{detail}",
-  "measurement.emergency_pending": "Emergency 安全關閉進行中，尚未完成確認。"
+  "measurement.emergency_pending": "Emergency 安全關閉進行中，尚未完成確認。",
+  "recipe.migration_default_area": "缺少 geometry.active_area_cm2，已採用預設 {value} cm²；請核對有效面積。",
+  "update.recovery_failed": "更新／復原尚未完成，設備操作保持停用。請保留紀錄並先確認所有更新程序已停止，再由維護人員復原。\n詳細：{detail}\n紀錄：{path}"
 }

@@ -64,8 +64,6 @@ class PLRecipe:
             return errors
         if type(self.enabled) is not bool:
             errors.append(tr("recipe.pl.validation.enabled"))
-        if not self.enabled:
-            return errors
         if type(self.light_channel) is not int or not 1 <= self.light_channel <= 4:
             errors.append(tr("recipe.pl.validation.channel"))
         if type(self.light_intensity) is not int or not 0 <= self.light_intensity <= 255:
@@ -80,14 +78,13 @@ class PLRecipe:
             errors.append(tr("recipe.pl.validation.voltage"))
         if not finite_number(self.current_compliance_ma) or not 0 < self.current_compliance_ma <= current_max:
             errors.append(tr("recipe.pl.validation.current"))
-        if not self.modes():
+        if self.enabled and not self.modes():
             errors.append(tr("recipe.pl.validation.mode"))
         for name, settings in (("PL_OC", self.oc), ("PL_SC", self.sc)):
             if type(settings.enabled) is not bool:
                 errors.append(tr("recipe.pl.validation.enabled"))
-            if settings.enabled:
-                errors.extend(tr("recipe.pl.validation.detail", mode=name, detail=error)
-                              for error in validate_auto_settings(settings))
+            errors.extend(tr("recipe.pl.validation.detail", mode=name, detail=error)
+                          for error in validate_auto_settings(settings))
         return errors
 
 
@@ -120,7 +117,7 @@ def validate_pl_camera(recipe: Any, camera: dict[str, Any]) -> list[str]:
 
 
 def validate_auto_settings(settings: Any) -> list[str]:
-    """Validate only an enabled mode; inactive values remain saved untouched."""
+    """Validate retained mode values before they can be selected for execution."""
     errors: list[str] = []
     try:
         _minimum, maximum = baseline_range_us(settings.auto_exposure_stops, settings.auto_max_exposure_ms)
@@ -129,7 +126,7 @@ def validate_auto_settings(settings: Any) -> list[str]:
         errors.append(tr("recipe.validation.auto_stops"))
     if settings.auto_gain_mode not in {"auto", "fixed"}:
         errors.append(tr("recipe.validation.auto_gain_mode"))
-    if settings.auto_gain_mode == "fixed" and (
+    if (
             type(settings.auto_gain_percent) is not int or not 100 <= settings.auto_gain_percent <= 65535):
         errors.append(tr("recipe.validation.auto_gain"))
     if type(settings.auto_target_percent) is not int or settings.auto_target_percent not in (20, 30, 40, 50, 60, 70, 80):
@@ -138,12 +135,12 @@ def validate_auto_settings(settings: Any) -> list[str]:
                      and OFFICIAL_EXPOSURE_MIN_US <= settings.auto_max_exposure_ms * 1000 <= OFFICIAL_EXPOSURE_MAX_US)
     if not valid_ceiling:
         errors.append(tr("recipe.validation.auto_max_exposure"))
-    if (not finite_number(settings.auto_timeout_s) or settings.auto_timeout_s <= 0
+    if (not finite_number(settings.auto_timeout_s) or not 0 < settings.auto_timeout_s <= 86400
             or (valid_ceiling and settings.auto_timeout_s <= settings.auto_max_exposure_ms / 1000)):
         errors.append(tr("recipe.validation.auto_timeout"))
-    if type(settings.repeat) is not int or settings.repeat < 1:
+    if type(settings.repeat) is not int or not 1 <= settings.repeat <= 999:
         errors.append(tr("recipe.validation.repeat"))
-    if not finite_number(settings.capture_timeout_s) or settings.capture_timeout_s <= 0:
+    if not finite_number(settings.capture_timeout_s) or not 0 < settings.capture_timeout_s <= 86400:
         errors.append(tr("recipe.validation.capture_timeout_positive"))
     elif valid_ceiling and settings.capture_timeout_s < settings.auto_max_exposure_ms / 1000:
         errors.append(tr("recipe.validation.capture_timeout_exposure"))

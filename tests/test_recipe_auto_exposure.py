@@ -188,24 +188,28 @@ class RecipeAutoExposureTests(unittest.TestCase):
             finally:
                 dialog.close()
 
-    def test_inactive_manual_matrix_does_not_control_auto_validation_or_count(self):
+    def test_inactive_manual_matrix_is_validated_but_does_not_control_count(self):
         recipe = auto_recipe()
         recipe.el_matrix.exposures_ms = []
         recipe.el_matrix.gains_percent = []
-        self.assertEqual([], recipe.validate())
+        self.assertTrue(recipe.validate())
         self.assertEqual({"shared_dark": 4, "el_per_channel": 4, "total_el": 4, "overall": 8}, recipe.matrix_capture_counts())
+        with self.assertRaises(ValueError):
+            ELMatrixPlan(recipe)
+        recipe.el_matrix.exposures_ms = [1]
+        recipe.el_matrix.gains_percent = [100]
         estimate = ELMatrixPlan(recipe).estimate()
         self.assertGreaterEqual(estimate.output_on_per_setpoint_s, 60 + 2 * 15)
         self.assertGreaterEqual(estimate.total_time_s, 2 * 60 + 8 * 15)
 
-    def test_only_active_gain_and_exposure_settings_are_validated(self):
+    def test_retained_gain_and_exposure_settings_are_validated(self):
         recipe = auto_recipe()
         recipe.el_matrix.auto_gain_percent = -1
-        self.assertEqual([], recipe.validate())
+        self.assertTrue(recipe.validate())
         recipe.el_matrix.auto_gain_mode = "fixed"
         self.assertTrue(recipe.validate())
         recipe.el_matrix.exposure_mode = "manual"
-        self.assertEqual([], recipe.validate())
+        self.assertTrue(recipe.validate())
 
     def test_invalid_auto_bounds_modes_and_targets_rejected(self):
         for field, value in (("exposure_mode", "bad"), ("auto_gain_mode", "bad"),

@@ -2,6 +2,24 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.14.5",
+      "date": "2026-12-15",
+      "changes": {
+        "zh-TW": [
+          "Emergency 提交狀態原子化，提交失敗保持輸出封鎖且可重試；接線拒絕與安全確認失敗留下極性稽核紀錄。",
+          "Recipe 未啟用模式與 Relay 輸入改採完整驗證，匯入缺少有效面積時明示預設；修正 Dark 恢復段 watchdog 估算。",
+          "Dark 實際曝光容許一個 SDK 微秒刻度差異且 Gain 仍須一致；ROI 失敗可由實際讀回恢復 AE。",
+          "更新 helper 檢查內容雜湊，損壞 pending 更新紀錄阻擋啟動；復原未完成不再顯示已復原或開放操作。"
+        ],
+        "en-US": [
+          "Make Emergency submission atomic and retryable after failure while blocking output; audit wiring rejection and safety-verification failures.",
+          "Validate retained Recipe modes and Relay inputs; disclose default active area and include the post-Dark restoration interval in watchdog warnings.",
+          "Allow one SDK microsecond tick of Dark exposure difference with identical Gain; restore AE from a verified prior ROI readback.",
+          "Verify helper file hashes and block startup on corrupt pending update records; incomplete recovery keeps controls disabled and reports failure."
+        ]
+      }
+    },
+    {
       "version": "1.14.4",
       "date": "2026-12-14",
       "changes": {

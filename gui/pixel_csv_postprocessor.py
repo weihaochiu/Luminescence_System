@@ -27,6 +27,8 @@ SAFE_SHUTDOWN_KEYS = (
     "ownership_released",
     "ok",
 )
+PROCESSING_VERSION = 3
+DARK_EXPOSURE_TOLERANCE_MS = 0.001  # One SDK exposure-readback tick (1 microsecond).
 
 
 def verified_safe_shutdown(result: Mapping[str, Any] | None) -> bool:
@@ -275,7 +277,7 @@ class PixelCSVPostprocessor:
                     dark_gain = dark_metadata.get("ActualGainPercent", dark_metadata.get("GainReadback"))
                     if gain is None or dark_gain is None:
                         raise PixelCSVPostprocessError(f"Actual Gain is required for Dark correction: {metadata_path}")
-                    if not math.isclose(exposure_ms, dark_exposure, rel_tol=0, abs_tol=1e-9) or gain != dark_gain:
+                    if not math.isfinite(dark_exposure) or dark_exposure <= 0 or not math.isclose(exposure_ms, dark_exposure, rel_tol=0, abs_tol=DARK_EXPOSURE_TOLERANCE_MS + 1e-12) or gain != dark_gain:
                         raise PixelCSVPostprocessError(f"Actual exposure/Gain differs from Shared Dark: {metadata_path}")
                 output_path = stem.with_name(stem.name + suffix)
                 job_id = f"{metadata_path.relative_to(self.run_directory)}::{product}"
@@ -289,7 +291,9 @@ class PixelCSVPostprocessor:
                     "shared_dark_sha256": None if dark_metadata is None else sha256_file(dark_metadata["RawTiffPath"]),
                     "output_path": str(output_path),
                     "exposure_ms": exposure_ms,
-                    "processing_version": 2,
+                    "processing_version": PROCESSING_VERSION,
+                    "dark_exposure_tolerance_ms": DARK_EXPOSURE_TOLERANCE_MS,
+                    "dark_correction_method": "single_matched_dark_no_scaling",
                 })
         return jobs
 
@@ -340,7 +344,8 @@ class PixelCSVPostprocessor:
             "value_header": value_header,
             "unit": unit,
             "array_dtype": str(output_array.dtype),
-            "processing_version": 2,
+            "processing_version": PROCESSING_VERSION,
+            "dark_exposure_tolerance_ms": DARK_EXPOSURE_TOLERANCE_MS,
             "exposure_ms": job["exposure_ms"],
             "dark_method": "single_frame_no_gain_or_exposure_scaling" if product != "RAW" else None,
             "completed_at": self.now().isoformat(timespec="seconds"),

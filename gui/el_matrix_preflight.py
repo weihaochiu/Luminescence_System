@@ -206,6 +206,18 @@ def collect_preflight_warnings(recipe: Recipe, *, max_recipe_time_s=1800.0,
         messages.append(tr("preflight.recipe_watchdog_warning", estimate=f"{estimate.total_time_s:.1f}", limit=f"{max_recipe_time_s:g}"))
     longest = max(estimate.output_on_per_setpoint_s, estimate.dark_iv_per_channel_s if recipe.dark_iv.enabled else 0,
                   recipe.pl.light_stabilization_s if recipe.pl.modes() else 0)
+    if recipe.el_matrix.dark_frame_enabled:
+        from .recipe_ae_stops import upper_exposures_ms
+        for _mode, settings in recipe.pl.modes():
+            captures = len(settings.auto_exposure_stops) * settings.repeat
+            capture_s = sum(upper_exposures_ms(settings.auto_exposure_stops,
+                            settings.auto_max_exposure_ms)) / 1000 * settings.repeat
+            # After Dark the watchdog starts at light ON, before routing and
+            # circuit settling; this is a distinct interval from initial AE.
+            restored_on = (recipe.pl.light_stabilization_s + recipe.pl.circuit_stabilization_s
+                           + recipe.el_matrix.estimated_routing_transition_s + capture_s
+                           + captures * recipe.el_matrix.estimated_capture_overhead_s)
+            longest = max(longest, restored_on)
     if longest > max_output_time_s:
         messages.append(tr("preflight.output_watchdog_warning", estimate=f"{longest:.1f}", limit=f"{max_output_time_s:g}"))
     return messages

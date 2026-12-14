@@ -42,7 +42,7 @@ class RecipePLModelTests(unittest.TestCase):
         settings.oc.enabled = settings.sc.enabled = False
         self.assertTrue(settings.validate())
 
-    def test_inactive_capture_parameters_do_not_block_pl_or_dark_iv(self):
+    def test_invalid_retained_capture_parameters_require_review(self):
         recipe = Recipe()
         recipe.el_matrix.enabled = False
         recipe.el_matrix.exposures_ms = []
@@ -51,9 +51,9 @@ class RecipePLModelTests(unittest.TestCase):
         recipe.pl.enabled = True
         recipe.pl.sc.enabled = False
         recipe.pl.sc.auto_exposure_stops = []
-        self.assertEqual([], recipe.validate())
+        self.assertTrue(recipe.validate())
         recipe.pl.enabled = False
-        self.assertEqual([], recipe.validate())
+        self.assertTrue(recipe.validate())
 
     def test_pl_validates_protection_wait_and_each_active_ae(self):
         for field, value in (("light_stabilization_s", -1), ("circuit_stabilization_s", float("nan")),

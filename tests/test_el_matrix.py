@@ -556,7 +556,7 @@ class ELMatrixRecipeAndPlanTests(unittest.TestCase):
         recipe = _small_recipe(1)
         recipe.el_matrix.output_mode = "voltage"
         recipe.el_matrix.voltage_v = [0.8, 1.0, 1.2]
-        recipe.el_matrix.current_density_ma_cm2 = [2.0] * 9
+        recipe.el_matrix.current_density_ma_cm2 = list(range(2, 11))
         recipe.el_matrix.exposures_ms = [1.0, 2.0]
         recipe.el_matrix.repeat = 2
         plan = ELMatrixPlan(recipe)
@@ -588,7 +588,9 @@ class ELMatrixRecipeAndPlanTests(unittest.TestCase):
         current = _small_recipe(1)
         current.el_matrix.voltage_v = [float("nan")]
         current.el_matrix.current_compliance_ma = float("inf")
-        self.assertEqual([], current.validate(limits))
+        self.assertTrue(current.validate(limits))
+        current.el_matrix.voltage_v = [1.0]
+        current.el_matrix.current_compliance_ma = 20.0
         current.el_matrix.current_density_ma_cm2 = [600.0]
         self.assertTrue(any("Source Current" in item for item in current.validate(limits)))
 
@@ -597,7 +599,9 @@ class ELMatrixRecipeAndPlanTests(unittest.TestCase):
         voltage.el_matrix.voltage_v = [1.0, 1.2]
         voltage.el_matrix.current_density_ma_cm2 = [float("nan")]
         voltage.el_matrix.voltage_compliance_v = float("inf")
-        self.assertEqual([], voltage.validate(limits))
+        self.assertTrue(voltage.validate(limits))
+        voltage.el_matrix.current_density_ma_cm2 = [2.0]
+        voltage.el_matrix.voltage_compliance_v = 3.0
         voltage.el_matrix.voltage_v = [float("nan")]
         self.assertTrue(any("Voltage List" in item for item in voltage.validate(limits)))
         voltage.el_matrix.voltage_v = [6.0]

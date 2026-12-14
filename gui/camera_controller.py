@@ -759,6 +759,12 @@ class CameraController(QObject):
             return False
 
         previous_mode = self._sdk_auto_exposure_mode
+        if previous_mode is not SDKAutoExposureMode.MANUAL and previous_roi is None:
+            try:
+                previous_roi = self._validate_auto_exposure_roi(tuple(
+                    sdk_call("Previous ROI readback", self._camera.get_AEAuxRect)))
+            except Exception:
+                LOG.warning("Previous ROI unavailable; failed ROI change must leave AE disabled")
         if previous_mode is not SDKAutoExposureMode.MANUAL:
             try:
                 self._disable_sdk_auto_exposure(require_readback=True)

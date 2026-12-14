@@ -814,3 +814,8 @@
 - 獨立核對第 1–5 項及相關第 28 項，結果見 [MUSE_REVIEW_V4.md](MUSE_REVIEW_V4.md)。
 - 關閉提前安全 OFF、PENDING 顯示、復原存檔原始備份、原生相機錯誤同步喚醒及激發歷史。
 - 不在缺乏材料驗證下假設固定等待或新增 bracket 能校正 persistence。
+# 2026-12-15 — Muse V4 第二批（1.14.5）
+
+- 第 6–21 項已逐項獨立核對，採納與不採納原因見 MUSE_REVIEW_V4.md。
+- 改善 Emergency 原子提交／失敗重試、極性失敗稽核、Recipe／Relay 驗證、Dark 容差與 watchdog、ROI 恢復及更新失敗封鎖。
+- 未建立缺乏受信金鑰政策的簽章；未任意解除逾時 SDK 操作的互斥或捏造 frame_info 欄位。

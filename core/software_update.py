@@ -280,7 +280,9 @@ def prepare_update(root: Path, data: Path, offer: UpdateOffer,
     job = {"root": str(root), "data": str(data.resolve()), "sha": offer.sha,
            "version": offer.version, "files": files, "python": str(python),
            "old_python": str(old_python), "parent_pid": os.getpid(), "token": uuid.uuid4().hex,
-           "dependencies_changed": dependencies_changed}
+           "dependencies_changed": dependencies_changed,
+           "helper_files": {name: file_hash(helper / name) for name in
+                            ("__init__.py", "software_update.py", "release_info.py", "update_runner.py")}}
     atomic_json(work / "job.json", job)
     return work / "job.json"
 

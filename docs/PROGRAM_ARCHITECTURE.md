@@ -402,3 +402,8 @@ ROI adapter 在定位期間共享 session。正式量測建立全新 adapter，�
 - 原生相機 callback 的硬體錯誤直接送入 CameraCaptureBridge 的鎖定 request 狀態，不執行 SDK 或 widget 操作；GUI 訊號仍排隊。交付結果在 cleanup 後再次檢查錯誤。
 - 關閉 worker 前先設 SMU Emergency latch 並嘗試光源與路由 OFF；短等待與 close guard 避免等待 30 秒才提出安全要求。
 - 復原設定存檔先保存原始 bytes；無法備份時拒絕替換。詳細判定見 MUSE_REVIEW_V4.md。
+# 1.14.5 更新與控制復原
+
+- SMU Emergency 以同一 lock 預留 submission、設定 latch 並清除 completion／舊成功狀態；提交失敗釋放 reservation 但保留輸出禁止，可重試。
+- 更新 bootstrap 在 pending 資料不可信時阻擋 GUI；helper hash 只驗內容一致性，不等同獨立簽章。recovery_failed UI 維持停用，不以 rolled_back 顯示。
+- 相機 maintenance 逾時不釋放排隊的 SDK 工作；每次新量測建立新 bridge，重新連接前必須讓 owner 工作結束，卡死需重啟。

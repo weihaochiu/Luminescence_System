@@ -1501,5 +1501,7 @@
   "preflight.recipe_watchdog_warning": "Estimated total duration ({estimate} s) exceeds the Recipe watchdog ({limit} s). AE estimates are upper bounds; review the schedule and safety limit.",
   "preflight.output_watchdog_warning": "An estimated output interval ({estimate} s) exceeds the output watchdog ({limit} s). Review exposure, AE, repeats and stabilization waits.",
   "settings.recovery_detail": "Settings file {path}: {detail}",
-  "measurement.emergency_pending": "Emergency shutdown is in progress; verification is not complete."
+  "measurement.emergency_pending": "Emergency shutdown is in progress; verification is not complete.",
+  "recipe.migration_default_area": "Missing geometry.active_area_cm2: defaulted to {value} cm². Review the active area.",
+  "update.recovery_failed": "Update/recovery is incomplete. Equipment controls remain disabled. Preserve records, confirm all update processes have stopped, and have maintenance restore the installation.\nDetails: {detail}\nLogs: {path}"
 }

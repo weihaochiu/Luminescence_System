@@ -472,22 +472,11 @@ class Recipe:
     ) -> list[str]:
         """Validate formal Recipe data against application-wide safety limits."""
 
-        # Inactive electrical/AE values are retained by the editor but cannot
-        # influence the selected execution mode. Validate its active inputs.
-        if not isinstance(self.el_matrix, ELMatrixRecipe):
-            return model_errors(self, path="recipe")
-        checked = deepcopy(self)
-        defaults = ELMatrixRecipe()
         matrix = self.el_matrix
-        inactive = ["voltage_v", "current_compliance_ma"] if matrix.output_mode == "current_density" else [
-            "current_density_ma_cm2", "voltage_compliance_v"] if matrix.output_mode == "voltage" else []
-        if matrix.exposure_mode == "manual":
-            inactive += [item.name for item in fields(ELMatrixRecipe) if item.name.startswith("auto_")]
-        elif matrix.exposure_mode == "auto":
-            inactive += ["gains_percent", "exposures_ms"]
-        for name in inactive:
-            setattr(checked.el_matrix, name, getattr(defaults, name))
-        errors = model_errors(checked, path="recipe")
+        if not isinstance(matrix, ELMatrixRecipe):
+            return model_errors(self, path="recipe")
+        checked = self
+        errors = model_errors(self, path="recipe")
         if errors:
             if matrix.enabled and matrix.exposure_mode == "auto":
                 from .recipe_ae_stops import baseline_range_us, bracket_exposures_us
@@ -502,6 +491,33 @@ class Recipe:
                 if (not isinstance(values, list) or any(not finite_number(value) for value in values)):
                     errors.append(tr(f"recipe.validation.{key}"))
             return errors
+        # Retained values must remain usable when a mode is selected later.
+        # Both retained electrical modes must also respect the safety limits.
+        for name, low, high in (("stabilization_ms", 0, 3600000),
+                                ("capture_timeout_s", .001, 86400),
+                                ("auto_timeout_s", .001, 86400),
+                                ("auto_gain_percent", 100, 65535)):
+            if not low <= getattr(matrix, name) <= high:
+                errors.append(tr("settings.validation.field", field=f"el_matrix.{name}"))
+        for name, low, high in (("exposures_ms", OFFICIAL_EXPOSURE_MIN_US / 1000, OFFICIAL_EXPOSURE_MAX_US / 1000),
+                                ("gains_percent", 1, 65535)):
+            values = getattr(matrix, name)
+            if (not values or len(values) > 10000 or len(values) != len(set(values))
+                    or any(not low <= value <= high for value in values)):
+                errors.append(tr("settings.validation.field", field=f"el_matrix.{name}"))
+        if matrix.exposure_mode != "auto":
+            # Reuse the AE limits on a copy without changing saved values.
+            auto = deepcopy(self)
+            auto.el_matrix.exposure_mode = "auto"
+            errors.extend(auto._validate_el_matrix(global_safety))
+        if not matrix.enabled:
+            errors.extend(self._validate_el_matrix(global_safety))
+        other = deepcopy(self)
+        other.el_matrix.output_mode = "voltage" if matrix.output_mode == "current_density" else "current_density"
+        errors.extend(other._validate_el_matrix(global_safety))
+        for name in ("dark_stabilization_s", "dwell_s", "inter_scan_delay_s"):
+            if not 0 <= getattr(self.dark_iv, name) <= 86400:
+                errors.append(tr("settings.validation.field", field=f"dark_iv.{name}"))
         if not self.name.strip():
             errors.append(tr("recipe.validation.name_required"))
         if self.measurement_type != "el_sequence":
@@ -529,9 +545,7 @@ class Recipe:
                 errors.append(tr("settings.validation.field", field=f"el_matrix.{name}"))
         if not 0 <= matrix.shared_dark_stabilization_s <= 3600:
             errors.append(tr("settings.validation.field", field="el_matrix.shared_dark_stabilization_s"))
-        active_axes = ["voltage_v" if matrix.output_mode == "voltage" else "current_density_ma_cm2"]
-        active_axes += ["gains_percent", "exposures_ms"] if matrix.exposure_mode == "manual" else ["auto_exposure_stops"]
-        for name in active_axes:
+        for name in ("voltage_v", "current_density_ma_cm2", "gains_percent", "exposures_ms", "auto_exposure_stops"):
             values = getattr(matrix, name)
             if len(values) != len(set(values)) or len(values) > 10000:
                 errors.append(tr("settings.validation.field", field=f"el_matrix.{name}"))
@@ -836,6 +850,10 @@ class Recipe:
             str(dark_iv_data.get("compliance_action", "confirm")),
         )
         review_items = list(data.get("import_review_items", []))
+        if "active_area_cm2" not in geometry_data:
+            notice = tr("recipe.migration_default_area", value="0.100")
+            if notice not in review_items:
+                review_items.append(notice)
         if (dark_iv_data.get("return_to_zero", True) is not True
                 or dark_iv_data.get("output_off_after", True) is not True
                 or dark_iv_data.get("compliance_action") != "abort"):

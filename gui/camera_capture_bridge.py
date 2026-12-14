@@ -273,7 +273,7 @@ class CameraCaptureBridge(QObject):
             self.auto_exposure_cleanup_requested.emit(pending, completed, response)
             try:
                 if not completed.wait(5.0):
-                    raise TimeoutError("Recipe AE cleanup timed out")
+                    raise TimeoutError("Recipe AE cleanup timed out; camera state is unverified. Wait for owner recovery, then reconnect before a new measurement; restart the application if the owner remains blocked.")
                 if isinstance(failure, TimeoutError) and response.get("diagnostics"):
                     failure.args = (f"{failure}; Recipe AE diagnostics={response['diagnostics']}",)
                 if response.get("error"):
@@ -400,7 +400,7 @@ class CameraCaptureBridge(QObject):
             self._maintenance_pending = completed
         self.restore_requested.emit(dict(state), completed, response)
         if not completed.wait(max(0.1, float(timeout_s))):
-            raise TimeoutError("Camera state restoration timed out")
+            raise TimeoutError("Camera state restoration timed out; camera state is unverified. Wait for owner recovery, then reconnect before a new measurement; restart the application if the owner remains blocked.")
         if response.get("error"):
             raise RuntimeError(response["error"]) from response.get("exception")
 
@@ -413,7 +413,7 @@ class CameraCaptureBridge(QObject):
             self._maintenance_pending = completed
         self.cleanup_requested.emit(completed, response)
         if not completed.wait(max(0.1, float(timeout_s))):
-            raise TimeoutError("Camera trigger-mode cleanup timed out")
+            raise TimeoutError("Camera trigger-mode cleanup timed out; camera state is unverified. Wait for owner recovery, then reconnect before a new measurement; restart the application if the owner remains blocked.")
         if response.get("error"):
             raise RuntimeError(response["error"]) from response.get("exception")
 

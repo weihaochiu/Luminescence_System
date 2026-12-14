@@ -34,7 +34,7 @@ class RecipeAEStopTests(unittest.TestCase):
         self.assertEqual((707107, 353553), bracket_exposures_us(500000, [0.5, -0.5]))
         self.assertEqual((250000,), bracket_exposures_us(500000, [-1]))
 
-    def test_invalid_stop_lists_are_rejected_and_manual_is_independent(self):
+    def test_invalid_stop_lists_are_rejected_even_when_manual_is_selected(self):
         for stops in ([], [0, 0], [float('nan')], [float('inf')], ['1'], [True],
                       [13], [-13], None, [index / 10 for index in range(34)], [-12, 12]):
             with self.subTest(stops=stops):
@@ -42,7 +42,7 @@ class RecipeAEStopTests(unittest.TestCase):
                 recipe.el_matrix.auto_exposure_stops = stops
                 self.assertIn(tr('recipe.validation.auto_stops'), recipe.validate())
                 recipe.el_matrix.exposure_mode = 'manual'
-                self.assertNotIn(tr('recipe.validation.auto_stops'), recipe.validate())
+                self.assertTrue(recipe.validate())
 
     def test_full_bracket_fits_cap_and_microsecond_resolution(self):
         self.assertEqual((120, 3750000), baseline_range_us([-2, 0, 2], 15000))
