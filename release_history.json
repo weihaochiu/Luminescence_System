@@ -2,6 +2,20 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.13.1",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "自動及手動極性判斷統一寫入 luminescence_system.log 的 POLARITY_DECISION 紀錄，包含操作流程、通道、判斷來源、正負方向、Voc／Jsc、門檻與手動接線選項。",
+          "手動備援前的自動判斷失敗另行保留；取消不會記為手動判斷成功。既有 Log 匯出可完整帶出上述紀錄。"
+        ],
+        "en-US": [
+          "Automatic and manual polarity decisions now share POLARITY_DECISION records in luminescence_system.log, including workflow, channel, source, directions, Voc/Jsc, thresholds and selected wiring.",
+          "Failed automatic decisions remain alongside subsequent manual confirmations. Cancellation does not create a successful manual decision; existing log export includes these records."
+        ]
+      }
+    },
+    {
       "version": "1.13.0",
       "date": "2026-12-14",
       "changes": {

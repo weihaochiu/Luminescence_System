@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from enum import Enum
+import json
 import logging
 from threading import Event, RLock
 from time import monotonic
@@ -1483,6 +1484,7 @@ class SMUControlManager(QObject):
         light_off: Callable[[], None],
     ) -> PolarityMeasurementResult:
         """Wait without holding I/O locks; reject stale selections before output."""
+        self._log_polarity_decision(result, channel, owner)
         selector = self.wiring_selector
         if selector is None or not result.needs_wiring_selection:
             return result
@@ -1525,7 +1527,36 @@ class SMUControlManager(QObject):
             manual_confirmed_at=datetime.now().astimezone().isoformat(timespec="seconds"),
         )
         LOG.info("POLARITY_MANUAL_WIRING channel=%s result=%s", channel, resolved.to_dict())
+        self._log_polarity_decision(resolved, channel, owner, wiring={
+            "structure": choice.structure,
+            "red_contact": choice.red_layer,
+            "black_contact": choice.black_layer,
+        })
         return resolved
+
+    @staticmethod
+    def _log_polarity_decision(
+        result: PolarityMeasurementResult, channel: str, owner: SMUOwnership,
+        *, wiring: dict[str, str] | None = None,
+    ) -> None:
+        """One searchable file-log format for every automatic/manual decision.
+
+        CONFIRMED describes the polarity decision, not an OUTPUT ON command.
+        A failed automatic attempt remains UNDETERMINED even if the operator
+        subsequently confirms wiring for the same channel.
+        """
+        direction = {1: "POSITIVE", -1: "NEGATIVE"}.get(result.factor)
+        payload = {
+            "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "workflow": owner.value,
+            "channel": channel or None,
+            "decision_status": "CONFIRMED" if result.factor is not None else "UNDETERMINED",
+            "forward_voltage_direction": direction,
+            "forward_current_direction": direction,
+            "wiring": wiring,
+            **result.to_dict(),
+        }
+        LOG.info("POLARITY_DECISION %s", json.dumps(payload, ensure_ascii=False))
 
     def safe_shutdown(
         self,

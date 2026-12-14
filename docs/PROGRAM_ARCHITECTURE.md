@@ -360,3 +360,8 @@ V1.5.1 修正 Manual 實體座標、矛盾 readback 復歸、verified shutdown�
 `SMUControlManager._resolve_low_signal_polarity()` 同時供 Manual worker 與 Recipe polarity 使用，僅在有效樣本代表值低於門檻時呼叫 `PolarityWiringBridge.select()`。主執行緒建立四圖單選視窗，工作執行緒透過 Event 等待並每 50 ms 檢查取消；等待不持有 I/O lock，Stop／Emergency 可立即使請求失效。GUI 不直接操作儀器。
 
 四張圖以 QPainter 繪製，與 WiringChoice 的層序、線色及 factor 共用資料來源。確認前後驗證 OUTPUT OFF 與 operation owner，Manual／Recipe adapter 再驗證 routing；取消 Recipe 使用 MeasurementCancelled，Manual 走既有安全停止。原始 Jsc／Voc／settings／failure_reason 保留，手動選擇及確認時間附加在結果；來源標記 MANUAL_WIRING，automatic_validity_result 保持 INVALID，不將低訊號宣稱成有效自動量測。
+
+
+### 極性判斷檔案紀錄（V1.13.1）
+
+`SMUControlManager._log_polarity_decision()` 統一輸出 POLARITY_DECISION 單行 JSON，沿用 gui.app 設定的 INFO RotatingFileHandler（logs/luminescence_system.log）。共用解析入口先記錄自動結果；僅在手動選擇通過取消／輸出／白光檢查後另記手動結果。workflow 區分 Manual／Recipe 操作，polarity_source 區分自動／手動判斷，不將兩者混用。CONFIRMED 是判斷狀態而非輸出狀態；未判定方向為 null。沿用既有原始量測與輸出紀錄、檔案輪替及 Log ZIP 匯出，無另建檔案路徑。

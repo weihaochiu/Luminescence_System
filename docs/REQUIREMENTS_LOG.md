@@ -672,3 +672,10 @@
 - 實作：共用控制層在成功完成安全關閉且僅低代表值造成無極性結果時，透過 GUI bridge 顯示四圖；紅接 N 對應 −1、紅接 P 對應 +1（紅 HI／黑 LO）。
 - 驗收：四種接線對 CV／CC 的方向一致；原輸出大小與 compliance 不變；選圖未確認不輸出，取消／Stop／Emergency OFF 不接受過期選擇。每通道獨立、每次操作重測；自動成功不彈窗，其他異常不開放選圖。
 - 原始自動量測結果保持可查，新增 polarity_source、manual_wiring、manual_confirmed_at、automatic_validity_result。既有 polarity.enabled=false 行為保留。
+
+
+### SMU-POLARITY-LOG-001－自動／手動極性結果寫入 Log（V1.13.1）
+
+- 使用者需求：不論自動或手動判斷，結果均須寫入 Log 檔案。
+- 實作：共用控制層使用 POLARITY_DECISION 單行 JSON 格式，透過既有 INFO rotating file handler 寫入 luminescence_system.log；記錄流程／通道／來源／時間／結果／方向／實測值／門檻及手動接線資訊。
+- 驗收：Manual 與 Recipe 的自動正反極性及四種手動接法均可從實際 Log 檔讀回；失敗自動判斷與手動確認分開保留，取消不得產生手動成功紀錄；Log ZIP 匯出完整包含上述紀錄。

@@ -1,5 +1,11 @@
 # EL 量測設備控制程式
 
+## V1.13.1 極性判斷統一寫入 Log
+
+- 自動判斷與四圖手動判斷皆寫入應用程式資料夾的 `logs/luminescence_system.log`，可搜尋 `POLARITY_DECISION`，並由既有「匯出 Log」功能帶出。
+- 每筆包含時間、MANUAL／RECIPE 操作流程、通道、AUTOMATIC／MANUAL_WIRING 判斷來源、結果、極性係數、正向電壓／電流方向、Voc／Jsc 原始資料與門檻；手動判斷另含結構、紅黑線接點及確認時間。
+- 低訊號的自動結果保留為 UNDETERMINED，選圖後另記 CONFIRMED；取消不會誤記成功。CONFIRMED 僅代表極性已確認，不代表已啟動輸出。
+
 ## V1.13.0 低訊號極性手動接線備援
 
 - Recipe 極性確認、EL 定位及左側手動輸出，先量測 Voc／Jsc；有效樣本的代表值低於門檻時，顯示四張接線圖，單選並確認後繼續原操作。無預選，取消會停止。
