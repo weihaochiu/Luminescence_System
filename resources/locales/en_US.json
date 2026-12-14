@@ -1500,5 +1500,6 @@
   "preflight.sample_path_long": "{channel}: sample ID {sample} and output directory may exceed Windows filename/path limits. Shorten the sample ID or output directory.",
   "preflight.recipe_watchdog_warning": "Estimated total duration ({estimate} s) exceeds the Recipe watchdog ({limit} s). AE estimates are upper bounds; review the schedule and safety limit.",
   "preflight.output_watchdog_warning": "An estimated output interval ({estimate} s) exceeds the output watchdog ({limit} s). Review exposure, AE, repeats and stabilization waits.",
-  "settings.recovery_detail": "Settings file {path}: {detail}"
+  "settings.recovery_detail": "Settings file {path}: {detail}",
+  "measurement.emergency_pending": "Emergency shutdown is in progress; verification is not complete."
 }

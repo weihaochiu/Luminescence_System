@@ -26,6 +26,7 @@ class EmergencyReport:
     white_light_state_before: str
     actions: dict[str, bool]
     failures: tuple[str, ...]
+    pending: bool = False
 
 
 class EmergencyManager(QObject):
@@ -88,6 +89,7 @@ class EmergencyManager(QObject):
                     datetime.now().astimezone().isoformat(timespec="milliseconds"),
                     active_workflow, self._generation, "PENDING", "PENDING", {},
                     ("Emergency shutdown is still in progress",),
+                    pending=True,
                 )
             self._in_progress = True
         try:

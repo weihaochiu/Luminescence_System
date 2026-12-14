@@ -15,6 +15,8 @@ Recipe 編輯器有五個分頁：基本／樣品、極性與 Dark I–V、EL、
 
 Dark 等待時間可調整，並不保證所有材料的 persistence 已消失。測試使用模擬設備；實際暗安定時間、光照穩定與接線仍需依設備驗收。
 
+V1.14.4 起 metadata 明示前置 Dark 與未校正 persistence，記錄 runner 內極性、AE 及 Dark 移除／恢復激發歷史；逐項核對與限制見 [Muse V4 核對](docs/MUSE_REVIEW_V4.md)。關閉等待前先請求安全 OFF，worker 等待最多 2 秒後拒絕關閉；設定復原存檔保留 `.damaged-*` 原始檔。
+
 ## 影像與量測紀錄
 
 - 科學主檔是 MONO16 TIFF，保留原始容器 DN、有效位深與對齊資訊；RGB 預覽／PNG／JPG footer 是顯示用途。

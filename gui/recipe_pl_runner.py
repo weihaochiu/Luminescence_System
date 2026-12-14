@@ -18,6 +18,7 @@ class PLRunnerMixin:
             self.check_cancel()
             self._phase("PL Light", channel.channel, channel, channel_index)
             self._output_started = monotonic()
+            self._record_excitation("PL_light_on", channel.channel)
             self.hardware.start_pl_light(pl, self.check_cancel)
             self._eta.begin_fixed(pl.light_stabilization_s)
             interruptible_wait(pl.light_stabilization_s, self.check_cancel)
@@ -37,6 +38,7 @@ class PLRunnerMixin:
                 self._eta.finish_fixed()
                 self.hardware.verify_pl_state(channel.channel, mode, pl, self.check_cancel)
                 self._eta.begin_fixed(settings.auto_timeout_s)
+                self._record_excitation("PL_auto_exposure", channel.channel, mode=mode)
                 result = self.hardware.auto_exposure(settings, self.check_cancel)
                 self.check_cancel()
                 bracket, profiles, condition_metadata = resolve_capture_profiles(settings, result)
@@ -47,6 +49,7 @@ class PLRunnerMixin:
                     # Preserve the documented light-first sequence, including
                     # SC-only, after acquiring a newly resolved Dark profile.
                     self.check_cancel()
+                    self._record_excitation("PL_excitation_reapplied_after_dark", channel.channel, mode=mode)
                     self.hardware.start_pl_light(pl, self.check_cancel)
                     self._output_started = monotonic()
                     self._eta.begin_fixed(pl.light_stabilization_s)

@@ -180,6 +180,9 @@ def stop_background_measurement(self: Any) -> None:
 def emergency_stop_measurement(self: Any) -> None:
     workflow = "Recipe / measurement" if self._measurement_worker is not None else "idle / manual"
     report = self.emergency_manager.trigger(workflow)
+    if report.pending:
+        self.status_message.setText(tr("measurement.emergency_pending"))
+        return
     self.manual_smu_panel.reset_for_output_off()
     self._update_white_light_control()
     failed = "; ".join(report.failures)

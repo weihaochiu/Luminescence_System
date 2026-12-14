@@ -8,7 +8,7 @@ from threading import Event, Lock
 from time import monotonic
 from typing import Any, Callable
 
-from PySide6.QtCore import QObject, Signal, Slot
+from PySide6.QtCore import QObject, Signal, Slot, Qt
 from PySide6.QtGui import QImage
 from core.i18n import tr
 
@@ -94,7 +94,9 @@ class CameraCaptureBridge(QObject):
         for signal_name in ("camera_closed", hardware_signal_name):
             signal = getattr(controller, signal_name, None)
             if signal is not None:
-                signal.connect(self._fail_auto_exposure)
+                # This slot only touches synchronized request state, never SDK
+                # or widgets. Observe native errors before the GUI event queue.
+                signal.connect(self._fail_auto_exposure, Qt.ConnectionType.DirectConnection)
         scientific = getattr(controller, "scientific_frame_ready", None)
         if scientific is not None:
             scientific.connect(self._on_scientific_frame)
@@ -176,6 +178,8 @@ class CameraCaptureBridge(QObject):
                 with self._lock:
                     if self._pending is pending:
                         self._pending = None
+                    if failure is None and pending.error:
+                        raise RuntimeError(pending.error) from pending.exception
 
     def set_metering_roi(self, roi, check_cancel: Callable[[], None], timeout_s: float = 10.0) -> None:
         """Apply channel metering on the controller's owner thread, before AE."""
@@ -262,6 +266,9 @@ class CameraCaptureBridge(QObject):
             completed, response = Event(), {}
             pending.state["failed"] = failure is not None
             with self._lock:
+                if self._maintenance_pending is not None:
+                    self._pending_ae = None
+                    raise RuntimeError("Camera maintenance is already pending; AE cleanup refused")
                 self._maintenance_pending = completed
             self.auto_exposure_cleanup_requested.emit(pending, completed, response)
             try:
@@ -279,6 +286,8 @@ class CameraCaptureBridge(QObject):
                 with self._lock:
                     if self._pending_ae is pending:
                         self._pending_ae = None
+                    if failure is None and pending.error:
+                        raise RuntimeError(pending.error) from pending.exception
 
     @Slot(object)
     def _begin_auto_exposure(self, pending: _PendingAutoExposure) -> None:
@@ -346,11 +355,17 @@ class CameraCaptureBridge(QObject):
             completed.set()
 
     def _fail_auto_exposure(self, message: str = "Camera disconnected during Recipe AE") -> None:
-        pending = self._pending_ae
-        if pending is not None and pending.active and not pending.event.is_set():
-            pending.state["hardware_error"] = True
-            pending.error = message
-            pending.event.set()
+        with self._lock:
+            pending = self._pending_ae
+            if pending is not None:
+                pending.state["hardware_error"] = True
+                pending.error = message
+                pending.result = None
+                pending.event.set()
+            for request in (self._pending, self._pending_roi):
+                if request is not None:
+                    request.error = message
+                    request.event.set()
 
     @Slot(object, object, object)
     def _cleanup_auto_exposure(self, pending: _PendingAutoExposure,

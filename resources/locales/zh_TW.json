@@ -1500,5 +1500,6 @@
   "preflight.sample_path_long": "{channel}：樣品 ID {sample} 與輸出目錄可能超過 Windows 檔名／路徑長度限制，請縮短樣品 ID 或輸出目錄。",
   "preflight.recipe_watchdog_warning": "預估總時間（{estimate} 秒）超過 Recipe watchdog（{limit} 秒）。AE 預估為上界，請檢查量測安排及安全上限。",
   "preflight.output_watchdog_warning": "預估單次輸出區間（{estimate} 秒）超過輸出 watchdog（{limit} 秒），請檢查曝光、AE、Repeat 與安定等待設定。",
-  "settings.recovery_detail": "設定檔 {path}：{detail}"
+  "settings.recovery_detail": "設定檔 {path}：{detail}",
+  "measurement.emergency_pending": "Emergency 安全關閉進行中，尚未完成確認。"
 }

@@ -397,3 +397,8 @@ ROI adapter 在定位期間共享 session。正式量測建立全新 adapter，�
 `WIRING_CHOICES` 及 WiringDiagram 繪圖維持原本四圖資料。`WIRING_GROUPS` 依 diagram_indices 將 (0, 2) 與 (1, 3) 分組，接點與 factor 由原圖資料取得；GUI 每組只提供一個 radio，選取回傳 red_n 或 red_p，scope 獨立保留。控制層接受群組 key 並相容舊版單圖 key，沿用原方向、安全驗證與 session 生命週期。
 
 群組選擇無法區分 N-I-P 與 P-I-N，因此 Log 的 wiring.structure 明確為 null，另寫 group、diagrams 與 structures 列表；舊單圖 key 維持既有 structure 紀錄。結果與同次 ROI 快照使用 group key，後續通道沿用仍逐通道保留實測資料。
+# 1.14.4 安全邊界補充
+
+- 原生相機 callback 的硬體錯誤直接送入 CameraCaptureBridge 的鎖定 request 狀態，不執行 SDK 或 widget 操作；GUI 訊號仍排隊。交付結果在 cleanup 後再次檢查錯誤。
+- 關閉 worker 前先設 SMU Emergency latch 並嘗試光源與路由 OFF；短等待與 close guard 避免等待 30 秒才提出安全要求。
+- 復原設定存檔先保存原始 bytes；無法備份時拒絕替換。詳細判定見 MUSE_REVIEW_V4.md。

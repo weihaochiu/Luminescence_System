@@ -41,6 +41,22 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
     self.setEnabled(False)
     self._cancel_measurement_for_emergency()
     self.smu_monitor.stop()
+    thread = getattr(self, "_measurement_thread", None)
+    if thread is not None and thread.isRunning():
+        # Latch OFF before waiting on a worker blocked in device I/O. Do not
+        # close the camera or dismantle services while that worker is alive.
+        actions = [getattr(getattr(self.smu_manager, "control", None), "request_emergency_off", None),
+                   lambda: self.relay_service.safe_white_light_off("application_close"),
+                   lambda: self.relay_service.safe_smu_output_channels_off("application_close")]
+        light = getattr(self, "light_service", None)
+        if light is not None:
+            actions.append(lambda: light.verify_dark(zero=True))
+        for action in actions:
+            if action is not None:
+                try:
+                    action()
+                except Exception:
+                    LOG.exception("Early close safety action failed; OFF remains unconfirmed")
     if not _wait_for_measurement_stop(self):
         control = getattr(self.smu_manager, "control", None)
         if control is not None:
@@ -115,7 +131,7 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
     event.accept()
 
 
-def _wait_for_measurement_stop(self: Any, timeout_s: float = 30.0) -> bool:
+def _wait_for_measurement_stop(self: Any, timeout_s: float = 2.0) -> bool:
     """Drain queued cleanup without allowing a new operator action or teardown."""
     if (getattr(self, "_measurement_starting", False)
             or getattr(self, "_preflight_in_progress", False)):

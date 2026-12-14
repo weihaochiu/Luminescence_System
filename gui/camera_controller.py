@@ -2396,6 +2396,14 @@ class CameraController(QObject):
         # SDK callbacks run on an internal native thread. A Qt signal moves work
         # safely back to the GUI thread before the image buffer is touched.
         controller, generation = context
+        if generation != controller._stream_generation:
+            return
+        if event_code in (nncam.NNCAM_EVENT_ERROR, nncam.NNCAM_EVENT_NOFRAMETIMEOUT,
+                          nncam.NNCAM_EVENT_TRIGGERFAIL, nncam.NNCAM_EVENT_NOPACKETTIMEOUT,
+                          nncam.NNCAM_EVENT_DISCONNECTED):
+            # Request waiters must see this before queued GUI processing or AE
+            # fallback can report success. Widget/SDK handling remains queued.
+            controller.hardware_error_occurred.emit(tr("camera.error_sdk_event", code=f"0x{event_code:04X}"))
         if event_code in (nncam.NNCAM_EVENT_AUTOEXPO_CONV, nncam.NNCAM_EVENT_AUTOEXPO_CONVFAIL):
             controller._sdk_ae_event.emit(
                 event_code, generation, controller._ae_operation_generation,

@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.14.4",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "關閉等待前立即請求 SMU／光源／路由安全關閉，縮短 worker 等待；Emergency 重入顯示進行中。",
+          "復原存檔前保留損壞設定原始位元組；相機硬體錯誤立即喚醒 capture／AE，避免排隊事件被當作成功。",
+          "影像 metadata 記錄極性、AE 與 Dark 前後激發歷史，明示前置 Dark 未校正 persistence。"
+        ],
+        "en-US": [
+          "Request safe SMU/light/routing shutdown before a bounded close wait; show reentrant Emergency as pending.",
+          "Preserve damaged settings before recovery saves; deliver camera hardware errors directly to capture/AE waiters.",
+          "Record excitation history around polarity, AE and Dark; identify pre-only Dark without persistence correction."
+        ]
+      }
+    },
+    {
       "version": "1.14.3",
       "date": "2026-12-14",
       "changes": {

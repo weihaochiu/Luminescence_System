@@ -330,6 +330,11 @@ class ELMatrixRunner(PLRunnerMixin):
         self._auto_dark_profiles: dict[tuple[int, float], dict[str, Any]] = {}
         self._active_ae_metadata: dict[str, Any] = {}
         self._active_capture_settings = self.plan.matrix
+        self._excitation_history: list[dict[str, Any]] = []
+
+    def _record_excitation(self, event: str, channel: str = "", **details) -> None:
+        self._excitation_history.append({"event": event, "channel": channel,
+                                        "timestamp": self.now().isoformat(), **details})
 
     def check_cancel(self) -> None:
         if self.is_cancel_requested():
@@ -452,6 +457,8 @@ class ELMatrixRunner(PLRunnerMixin):
         for index, channel in enumerate(self.plan.channels, start=1):
             self._route(channel, index, "Polarity Routing")
             self._phase("Polarity Check", channel.channel, channel, index)
+            self._record_excitation("polarity_white_light", channel.channel,
+                                    prepared=channel.channel in self._prepared_polarities)
             self._eta.begin_fixed(self.plan.matrix.estimated_polarity_duration_s)
             result = (self._prepared_polarities.get(channel.channel)
                       or self.hardware.run_polarity(channel, self.check_cancel))
@@ -519,6 +526,9 @@ class ELMatrixRunner(PLRunnerMixin):
         self._eta.begin_fixed(self.plan.matrix.estimated_shared_dark_overhead_s
                               + self.plan.matrix.shared_dark_stabilization_s)
         self.hardware.prepare_shared_dark()
+        self._record_excitation("all_excitation_removed_for_shared_dark",
+                                "" if channel is None else channel.channel,
+                                source_mode=source_mode)
         self.check_cancel()
         self._phase("Dark Stabilization", "Verified all excitation OFF; waiting before Shared Dark")
         interruptible_wait(self.plan.matrix.shared_dark_stabilization_s, self.check_cancel)
@@ -619,6 +629,8 @@ class ELMatrixRunner(PLRunnerMixin):
             for setpoint in self.plan.electrical_setpoints:
                 self.check_cancel()
                 self._phase("EL Preparation", f"{channel.channel} — {setpoint}", channel, channel_index)
+                self._record_excitation("EL_bias", channel.channel, setpoint=setpoint,
+                                        output_mode=self.plan.matrix.output_mode)
                 if self.plan.matrix.output_mode == "voltage":
                     density = None
                     voltage = float(setpoint)
@@ -651,6 +663,7 @@ class ELMatrixRunner(PLRunnerMixin):
                 if self.plan.matrix.exposure_mode == "auto":
                     self._eta.begin_fixed(self.plan.matrix.auto_timeout_s)
                     self._phase("Auto Exposure", f"{channel.channel} — {condition}", channel, channel_index)
+                    self._record_excitation("EL_auto_exposure", channel.channel)
                     result = self.hardware.auto_exposure(self.plan.matrix, self.check_cancel)
                     self.check_cancel()
                     from .recipe_capture_profiles import resolve_capture_profiles
@@ -670,6 +683,7 @@ class ELMatrixRunner(PLRunnerMixin):
                     if changed:
                         self.check_cancel()
                         self._route(channel, channel_index, "Restore EL after Shared Dark")
+                        self._record_excitation("EL_bias_reapplied_after_dark", channel.channel)
                         self.hardware.apply_polarity_factor(int(polarity["polarity_factor"]))
                         if voltage is not None:
                             self.hardware.set_voltage(voltage, self.plan.matrix.current_compliance_ma)
@@ -973,6 +987,7 @@ class ELMatrixRunner(PLRunnerMixin):
         }
         metadata["ActualGainPercent"] = (frame.camera_metadata.get("FrameGainPercent")
                                         or frame.camera_metadata.get("GainReadback"))
+        metadata["ExcitationHistory"] = list(self._excitation_history)
         if capture.measurement_type == "DARK":
             for key in tuple(metadata):
                 if key.startswith("RecipeAE"):
@@ -984,7 +999,9 @@ class ELMatrixRunner(PLRunnerMixin):
                              "RecipeExposureMode": "manual",
                              "DarkExposureSource": "resolved_recipe_profiles",
                              "DarkProfileProvenancePath": str(self.run_directory / "dark_profile_sources.csv"),
-                             "DarkAcquisitionTiming": "before_matching_light_captures",
+                             "DarkAcquisitionTiming": "before_matching_formal_captures_after_possible_polarity_or_AE_excitation",
+                             "DarkBracket": "PRE_ONLY",
+                             "PersistenceCorrection": "NOT_APPLIED",
                              "DarkStabilizationS": self.plan.matrix.shared_dark_stabilization_s})
         else:
             polarity = self._polarity[capture.channel]

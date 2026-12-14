@@ -809,3 +809,8 @@
 - 實作：四圖依原編號與位置分為左右兩欄，分別選 red_n（圖 1／3、factor −1）或 red_p（圖 2／4、factor +1），無預選。既有適用範圍及同次量測沿用行為不變。
 - 紀錄：manual_wiring 保存組別 key，POLARITY_DECISION.wiring 保存 group、diagrams、structures 與紅黑線接點；structure 為 null，避免虛構已知層序。舊單圖 key 保留相容。
 - 驗收：GUI 僅兩個接線選項且四圖完整保留，中英文無裁切；Manual／Recipe 的 CV／CC 方向及範圍沿用正確；Log 記錄群組且不宣稱特定結構。
+# 2026-12-14 — Muse V4 第一批（1.14.4）
+
+- 獨立核對第 1–5 項及相關第 28 項，結果見 [MUSE_REVIEW_V4.md](MUSE_REVIEW_V4.md)。
+- 關閉提前安全 OFF、PENDING 顯示、復原存檔原始備份、原生相機錯誤同步喚醒及激發歷史。
+- 不在缺乏材料驗證下假設固定等待或新增 bracket 能校正 persistence。

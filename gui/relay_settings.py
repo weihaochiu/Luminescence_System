@@ -206,6 +206,8 @@ class RelaySettingsStore:
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
         try:
             temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            from .settings_recovery import preserve_damaged_settings
+            preserve_damaged_settings(self.path, self.load_error)
             temporary.replace(self.path)
         finally:
             temporary.unlink(missing_ok=True)
