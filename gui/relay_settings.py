@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import json
+import logging
 from pathlib import Path
 import re
 from typing import Any
 
 from core.i18n import tr
+
+LOG = logging.getLogger(__name__)
 
 
 @dataclass
@@ -121,7 +124,15 @@ class RelaySettings:
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "RelaySettings":
         defaults = cls.defaults()
+        if data is not None and not isinstance(data, dict):
+            raise ValueError("Relay settings must be a JSON object")
         source = data or {}
+        for section in ("channels", "groups"):
+            if not isinstance(source.get(section, []), list):
+                raise ValueError(f"Relay {section} must be an array")
+            for item in source.get(section, []):
+                if not isinstance(item, dict) or type(item.get("enabled", True)) is not bool:
+                    raise ValueError(f"Relay {section} entry requires a boolean enabled value")
         device = source.get("device", {})
         raw_channels = source.get("channels", [])
         channel_by_number = {
@@ -163,10 +174,18 @@ class RelaySettings:
 class RelaySettingsStore:
     schema_version = 2
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, recover: bool = False) -> None:
         self.path = path
         self.settings = RelaySettings.defaults()
-        self.load()
+        self.load_error = ""
+        try:
+            self.load()
+        except Exception as exc:
+            if not recover:
+                raise
+            self.settings = RelaySettings.defaults()
+            self.load_error = str(exc)
+            LOG.exception("Relay settings recovery; original file retained: %s", self.path)
 
     def load(self) -> None:
         if not self.path.exists():
@@ -185,5 +204,9 @@ class RelaySettingsStore:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"schema_version": self.schema_version, "relay_settings": self.settings.to_dict()}
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        temporary.replace(self.path)
+        try:
+            temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.replace(self.path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        self.load_error = ""

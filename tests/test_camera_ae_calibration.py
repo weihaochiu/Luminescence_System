@@ -208,7 +208,9 @@ class CameraAECalibrationTests(unittest.TestCase):
         controller._sdk_auto_exposure_mode = SDKAutoExposureMode.CONTINUOUS
         camera.calls.clear()
         controller.set_auto_exposure_target_percent(30)
-        self.assertEqual(("sdk_target", 60), camera.calls[0])
+        self.assertIn(("sdk_target", 60), camera.calls)
+        self.assertLess(camera.calls.index(("read_option", nncam.NNCAM_OPTION_AUTOEXP_POLICY)),
+                        camera.calls.index(("sdk_target", 60)))
         self.assertFalse(any(call[0] in {"exposure", "gain"} for call in camera.calls))
 
     def test_scan_has_15_unique_clamped_targets_and_stable_fallback(self) -> None:

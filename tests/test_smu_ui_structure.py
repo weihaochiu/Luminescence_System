@@ -94,7 +94,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_mode_switch_resets_setpoint_and_uses_authoritative_limits(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         limits = SMUSafetyLimits(
             minimum_voltage_v=-3.0,
             maximum_voltage_v=4.0,
@@ -118,7 +118,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_busy_state_immediately_disables_manual_editing(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         panel = ManualSMUPanel()
         self.assertEqual("輸出", panel.output_button.text())
         self.assertEqual("OFF", panel.output_value.text())
@@ -182,7 +182,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_polarity_label_updates_without_command_applied(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         panel = ManualSMUPanel()
         self.assertEqual("待輸出確認", panel.factor_value.text())
         panel.update_polarity(ManualPolarityResult(PolarityState.REVERSED, -1))
@@ -192,7 +192,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_polarity_result_wires_measured_jsc_and_voc_to_readback(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         panel = ManualSMUPanel()
         panel.area_spin.setValue(2.0)
         panel.update_polarity(
@@ -218,7 +218,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_density_and_current_compliance_are_converted_with_area(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         panel = ManualSMUPanel()
         panel.apply_ui_state(self.ready_state())
         emitted: list[tuple[str, str, float, float, float]] = []
@@ -244,7 +244,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_active_channel_is_verified_state_not_selected_combo(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         panel = ManualSMUPanel()
         panel.channel_combo.setCurrentIndex(2)
         self.assertEqual("Ch3", panel.channel_combo.currentText())
@@ -258,7 +258,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_output_off_readback_displays_unavailable_values(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         panel = ManualSMUPanel()
         panel.update_readback(
             SMUReadback(
@@ -275,7 +275,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_output_unknown_is_explicit_and_locks_every_manual_field(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         panel = ManualSMUPanel()
         unknown = replace(
             self.ready_state(),
@@ -303,7 +303,7 @@ class SMUUIStructureTests(unittest.TestCase):
 
     def test_readback_uses_measured_current_not_requested_value(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         panel = ManualSMUPanel()
         panel.area_spin.setValue(2.0)
         panel.update_readback(SMUReadback(1.23456, 0.006, 0.0, True, False))

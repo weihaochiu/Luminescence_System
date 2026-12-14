@@ -2,6 +2,30 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.14.3",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "Shared Dark 改在對應正式影像前取得，新增可調暗安定等待；compliance 異常保留影像與已測 Dark I–V 點。",
+          "相機重啟等待新驗證影格，強化 AE、曝光／Gain、實際影格尺寸與溫度紀錄的讀回及失敗狀態。",
+          "設定檔損壞保留原檔並要求檢查保存；Recipe 匯入及數值驗證加強，schema 16 保留舊檔遷移。",
+          "關閉程式等待量測安全停止並驗證 Relay OFF；極性接線快照、沿用、取消及圖示接點紀錄更完整。",
+          "影像與 manifest 採暫存檔提交；Pixel CSV 明確回報缺失與配對問題，標示實際曝光、座標與時間來源。",
+          "日誌匯出限制範圍與大小並遮蔽敏感內容；錯誤報告顯示檔案清單、清理舊附件，更新依賴延至確認重啟後安裝。",
+          "保留 SC-only 先開白光再建立 0 V 的設計；同步目前文件、補邊界測試及備份同分鐘防覆寫。"
+        ],
+        "en-US": [
+          "Acquire Shared Dark before matching formal captures, with a configurable dark settling delay; preserve images and measured Dark I-V points on compliance trips.",
+          "Wait for new camera validation after stream restarts; strengthen AE, exposure/gain, actual frame dimensions and temperature readback failure handling.",
+          "Preserve damaged settings for review before operation, and validate Recipe imports, types and finite ranges; schema 16 retains legacy migration.",
+          "Wait for measurement shutdown and verify Relay OFF before closing; retain complete polarity wiring, reuse, cancellation and diagram/contact records.",
+          "Stage image and manifest writes; report missing or mismatched Pixel CSV inputs and identify exposure, coordinate and timestamp sources.",
+          "Bound and redact log exports, list report archive contents and clean superseded attachments; install update dependencies only after restart confirmation.",
+          "Retain the SC-only light-first then 0 V sequence; synchronize current documentation and add boundary tests and collision-safe backup names."
+        ]
+      }
+    },
+    {
       "version": "1.14.2",
       "date": "2026-12-14",
       "changes": {

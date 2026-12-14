@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from typing import Any, Callable, Mapping
 from dataclasses import asdict
+from datetime import datetime
 import math
 
 from .camera_capture_bridge import CameraCaptureBridge
 from .el_matrix_runner import CapturedFrame, interruptible_wait
 from .recipe_store import ChannelRecipe
 from .polarity_measurement import PolarityWiringSession
-from .smu_control import SMUControlManager, SMUOwnership
+from .smu_control import SMUControlManager, SMUOwnership, SMUComplianceError
 
 
 def relay_channel_id(logical_channel: str) -> str:
@@ -143,7 +144,12 @@ class ELMatrixHardwareAdapter:
                             )
                             output_started = True
                         interruptible_wait(float(settings.dwell_s), check_cancel)
-                        reading = self.control.recipe_readback()
+                        compliance_error = None
+                        try:
+                            reading = self.control.recipe_readback()
+                        except SMUComplianceError as exc:
+                            reading = exc.readback
+                            compliance_error = exc
                         row = {
                             "Repeat": repeat,
                             "PointIndex": point_index,
@@ -156,9 +162,12 @@ class ELMatrixHardwareAdapter:
                             "MeasuredCurrentA": reading.current_a,
                             "MeasuredPowerW": reading.power_w,
                             "ComplianceTripped": reading.compliance_tripped,
+                            "Timestamp": datetime.now().astimezone().isoformat(timespec="milliseconds"),
                         }
                         rows.append(row)
                         report_point(dict(row))
+                        if compliance_error is not None:
+                            raise compliance_error
                     if repeat < max(1, int(settings.repeat_count)):
                         interruptible_wait(float(settings.inter_scan_delay_s), check_cancel)
             finally:
@@ -256,7 +265,13 @@ class ELMatrixHardwareAdapter:
     def safe_shutdown(self) -> dict[str, bool]:
         failures: list[str] = []
         smu_output_off = False
-        if self.control.ownership is SMUOwnership.RECIPE:
+        if self.control.ownership is SMUOwnership.EMERGENCY or getattr(self.control, "emergency_latched", False) is True:
+            # The Emergency shutdown owns the serialized SMU I/O. Wait for its
+            # verified result instead of racing it with an external fault.
+            smu_output_off = bool(self.control.wait_for_emergency_shutdown(timeout_s=30.0))
+            if not smu_output_off:
+                failures.append("Emergency SMU shutdown did not reach verified OFF")
+        elif self.control.ownership is SMUOwnership.RECIPE:
             smu_output_off = bool(self.control.safe_shutdown(
                 SMUOwnership.RECIPE, reason="EL Matrix safe shutdown"
             ))

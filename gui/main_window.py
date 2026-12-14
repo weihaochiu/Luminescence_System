@@ -88,15 +88,17 @@ class MainWindow(QMainWindow, MainWindowUIMixin, MainWindowDeviceMixin):
         )
         self.smu_manager.control.safety.limits = limits
         recipe_path = application_directory / "recipes.json"
-        self.recipe_store = RecipeStore(recipe_path)
+        self.recipe_store = RecipeStore(recipe_path, recover=True)
         relay_settings_path = application_directory / "relay_settings.json"
-        self.relay_settings_store = RelaySettingsStore(relay_settings_path)
+        self.relay_settings_store = RelaySettingsStore(relay_settings_path, recover=True)
         polarity_settings_path = (
             application_directory
         ) / "polarity_settings.json"
-        self.polarity_settings_store = PolaritySettingsStore(polarity_settings_path)
+        self.polarity_settings_store = PolaritySettingsStore(polarity_settings_path, recover=True)
         self.relay_controller = RelayController()
         self.relay_service = RelayService(self.relay_controller, self.relay_settings_store)
+        from .configuration_recovery import require_relay_configuration_idle
+        self.relay_service.set_configuration_guard(lambda: require_relay_configuration_idle(self))
         self.relay_service.set_routing_fault_handler(
             self.smu_manager.control.request_external_interlock
         )
@@ -158,7 +160,10 @@ class MainWindow(QMainWindow, MainWindowUIMixin, MainWindowDeviceMixin):
         )
 
         import os
-        if os.environ.get("LUMINESCENCE_SKIP_AUTOCONNECT") != "1":
+        from .configuration_recovery import configuration_errors, ensure_configuration_ready
+        if configuration_errors(self):
+            QTimer.singleShot(0, lambda: ensure_configuration_ready(self))
+        elif os.environ.get("LUMINESCENCE_SKIP_AUTOCONNECT") != "1":
             QTimer.singleShot(50, self.refresh_devices)
             QTimer.singleShot(300, self.auto_connect_smu_on_startup)
             QTimer.singleShot(500, self.refresh_relay_connection)
@@ -175,7 +180,8 @@ class MainWindow(QMainWindow, MainWindowUIMixin, MainWindowDeviceMixin):
 
     def refresh_recipes(self) -> None:
         try:
-            self.recipe_store.load()
+            if not self.recipe_store.load_error:
+                self.recipe_store.load()
         except RuntimeError as exc:
             self.report_error(
                 "REC-101",

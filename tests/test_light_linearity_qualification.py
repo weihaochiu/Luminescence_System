@@ -259,7 +259,7 @@ class CaptureTests(unittest.TestCase):
     def test_report_detects_tampered_statistics_and_images(self):
         with tempfile.TemporaryDirectory() as tmp:
             session, *_ = self.run_capture(tmp)
-            image = next((session / "IMAGES").rglob("*.tiff"))
+            image = next(iter(sorted((session / "IMAGES").rglob("*.tiff"))))
             image.write_bytes(b"tampered")
             with self.assertRaises(ValueError):
                 write_report(session)

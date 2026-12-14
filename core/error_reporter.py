@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from PySide6.QtCore import QObject, Signal
 
-from .error_context import ErrorContext
+from .error_context import ErrorContext, _bounded, SENSITIVE_FRAGMENTS, REDACTED
 from .error_registry import ErrorDefinition, ErrorRegistry, Severity, default_error_registry
 from .i18n import tr
 
@@ -44,7 +44,7 @@ class ErrorEvent:
 
     @property
     def message(self) -> str:
-        return tr(self.message_key or self.definition.message_key, **dict(self.message_args or {}))
+        return _bounded(tr(self.message_key or self.definition.message_key, **dict(self.message_args or {})))
 
     @property
     def operator_summary(self) -> str:
@@ -134,7 +134,9 @@ class ErrorReporter(QObject):
             error_context,
             requested,
             message_key=message_key,
-            message_args=dict(message_args or {}),
+            message_args={str(key): REDACTED if any(part in str(key).casefold() for part in SENSITIVE_FRAGMENTS)
+                          else value if isinstance(value, (int, float, bool)) else _bounded(value)
+                          for key, value in list((message_args or {}).items())[:64]},
         )
         self._history.append(event)
         log_payload = {

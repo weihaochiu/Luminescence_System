@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from collections import deque
-from contextlib import ExitStack
 from datetime import datetime
 from email.message import EmailMessage
 from email.policy import SMTP
@@ -20,6 +19,32 @@ from .error_context import REDACTED, SENSITIVE_FRAGMENTS, sanitize_text
 MAX_LOG_FILE = 2 * 1024 * 1024
 MAX_LOG_TOTAL = 8 * 1024 * 1024
 MAX_LOG_FILES = 32
+MAX_REPORT_BUNDLES = 20
+
+
+def prune_report_bundles(root: Path, protected: set[Path] | None = None) -> None:
+    """Retain recent generated reports; never recursively delete user content."""
+    root = root.resolve()
+    protected = {path.resolve() for path in (protected or set())}
+    candidates = []
+    for folder in root.iterdir() if root.is_dir() else ():
+        if folder.is_symlink() or folder.resolve().parent != root or not folder.is_dir():
+            continue
+        match = re.fullmatch(r"([A-Z][A-Z0-9]*-\d{3})_\d{8}_\d{6}_.+", folder.name)
+        if match:
+            bundle = folder / (match.group(1) + ".zip")
+            if bundle.is_file() and not bundle.is_symlink():
+                candidates.append((bundle.stat().st_mtime, bundle))
+    for _mtime, bundle in sorted(candidates, reverse=True)[MAX_REPORT_BUNDLES:]:
+        if bundle.resolve() in protected:
+            continue
+        for path in (bundle, bundle.parent / "email.eml", bundle.parent / "email.txt"):
+            if not path.is_symlink() and path.resolve().parent == bundle.parent.resolve():
+                path.unlink(missing_ok=True)
+        try:
+            bundle.parent.rmdir()
+        except OSError:
+            pass
 
 
 def _redact(value):
@@ -59,11 +84,12 @@ class RecentLogBuffer(logging.Handler):
             self.release()
 
 
-def collect_logs(directory: Path) -> tuple[dict[str, str], list[dict]]:
-    """Copy bounded text tails with the same rotation locks as the log exporter.
+def collect_logs(directory: Path, *, only_logs: bool = False) -> tuple[dict[str, str], list[dict]]:
+    """Copy bounded, redacted text tails, prioritizing active and recent logs.
 
     Report metadata explicitly describes truncation and missing files. Originals
     and earlier exports are never changed; only files beneath logs are eligible.
+    Locks protect flush only; a file lost to concurrent rotation is reported.
     """
     files: dict[str, str] = {}
     inventory: list[dict] = []
@@ -71,40 +97,52 @@ def collect_logs(directory: Path) -> tuple[dict[str, str], list[dict]]:
     if not source.is_dir():
         return files, [{"status": "log_directory_unavailable"}]
     remaining = MAX_LOG_TOTAL
-    with ExitStack() as locks:
-        for handler in logging.getLogger().handlers:
-            if isinstance(handler, logging.FileHandler) and Path(handler.baseFilename).resolve().is_relative_to(source):
-                handler.acquire()
-                locks.callback(handler.release)
+    active = set()
+    for handler in logging.getLogger().handlers:
+        if isinstance(handler, logging.FileHandler) and Path(handler.baseFilename).resolve().is_relative_to(source):
+            active.add(Path(handler.baseFilename).resolve())
+            handler.acquire()
+            try:
                 handler.flush()
-        for path in sorted(source.rglob("*")):
+            finally:
+                handler.release()
+    # Never hold handler locks while scanning, reading or compressing files.
+    # A concurrent rotation may make a file unavailable; record that explicitly.
+    candidates = []
+    for path in source.rglob("*"):
+        try:
             if (path.is_symlink() or not path.is_file()
                     or not path.resolve().is_relative_to(source)
                     or not (re.search(r"\.log(?:\.\d+)?$", path.name, re.I)
-                            or path.suffix.lower() in {".txt", ".csv", ".json"})):
+                            or (not only_logs and path.suffix.lower() in {".txt", ".csv", ".json"}))):
                 continue
-            name = "logs/" + path.relative_to(source).as_posix()
-            if len(files) >= MAX_LOG_FILES or remaining <= 0:
-                inventory.append({"file": name, "status": "omitted_size_limit"})
-                continue
-            try:
-                with path.open("rb") as stream:
-                    size = os.fstat(stream.fileno()).st_size
-                    count = min(size, MAX_LOG_FILE, remaining)
-                    stream.seek(max(0, size - count))
-                    data = stream.read(count)
-                remaining -= len(data)
-                truncated = size > len(data)
-                text = data.decode("utf-8-sig", errors="replace")
-                if truncated:
-                    # Drop the first, possibly incomplete secret-bearing line.
-                    text = "[Earlier log content omitted: size limit]\n" + text.partition("\n")[2]
-                files[name] = sanitize_text(text)
-                inventory.append({"file": name, "source_bytes": size,
-                                  "copied_bytes": len(data), "truncated": truncated})
-            except OSError as exc:
-                inventory.append({"file": name, "status": "unavailable",
-                                  "reason": sanitize_text(exc)})
+            priority = 0 if path.resolve() in active else 1 if path.suffix.lower() == ".log" else 2 if ".log." in path.name.lower() else 3
+            candidates.append((priority, -path.stat().st_mtime, str(path), path))
+        except OSError as exc:
+            inventory.append({"file": str(path), "status": "unavailable", "reason": sanitize_text(exc)})
+    for _priority, _mtime, _name, path in sorted(candidates):
+        name = "logs/" + path.relative_to(source).as_posix()
+        if len(files) >= MAX_LOG_FILES or remaining <= 0:
+            inventory.append({"file": name, "status": "omitted_size_limit"})
+            continue
+        try:
+            with path.open("rb") as stream:
+                size = os.fstat(stream.fileno()).st_size
+                count = min(size, MAX_LOG_FILE, remaining)
+                stream.seek(max(0, size - count))
+                data = stream.read(count)
+            remaining -= len(data)
+            truncated = size > len(data)
+            text = data.decode("utf-8-sig", errors="replace")
+            if truncated:
+                # Drop the first, possibly incomplete secret-bearing line.
+                text = "[Earlier log content omitted: size limit]\n" + text.partition("\n")[2]
+            files[name] = sanitize_text(text)
+            inventory.append({"file": name, "source_bytes": size,
+                              "copied_bytes": len(data), "truncated": truncated})
+        except OSError as exc:
+            inventory.append({"file": name, "status": "unavailable",
+                              "reason": sanitize_text(exc)})
     return files, inventory
 
 
@@ -125,7 +163,7 @@ def create_error_bundle(root: Path, payload: dict, diagnostics: str,
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("report.json", json.dumps(_redact(metadata), ensure_ascii=False, indent=2))
             archive.writestr("diagnostics.txt", sanitize_text(diagnostics))
-            archive.writestr("logs/at_error.log", sanitize_text(recent_log))
+            archive.writestr("event/at_error.log", sanitize_text(recent_log))
             for name, text in logs.items():
                 archive.writestr(name, text)
             if screenshot:

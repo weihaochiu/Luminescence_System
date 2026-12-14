@@ -6,6 +6,7 @@ from datetime import datetime
 import logging
 from pathlib import Path
 import subprocess
+import zipfile
 
 from PySide6.QtCore import QBuffer, QIODevice, QMimeData, QObject, QRunnable, QThreadPool, QTimer, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QDesktopServices, QImage, QPixmap
@@ -17,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from core.error_context import sanitize_text
 from core.error_report_bundle import (
-    RecentLogBuffer, create_error_bundle, mailto_url, save_email_draft, save_email_text,
+    RecentLogBuffer, create_error_bundle, mailto_url, save_email_draft, save_email_text, prune_report_bundles,
 )
 from core.error_reporter import ErrorEvent, format_diagnostics
 from core.i18n import i18n, tr
@@ -141,6 +142,7 @@ class ErrorReportController(QObject):
             record = dict(record, image=QImage(record["image"]), payload=dict(record["payload"]))
             dialog = ErrorReportDialog(self, record)
             self.dialogs[event.event_id] = dialog
+            dialog.finished.connect(lambda _result, key=event.event_id: self.dialogs.pop(key, None))
         dialog.show()
         dialog.raise_()
         dialog.activateWindow()
@@ -153,6 +155,7 @@ class ErrorReportDialog(QDialog):
         self.record = record
         self.attachment: Path | None = None
         self.task: _Task | None = None
+        self._closed = False
         self.setObjectName("errorReportDialog")
         self.resize(800, 700)
         saved_recipient = str(controller.window.settings.value("error_report/recipient", "") or "").strip()
@@ -225,6 +228,7 @@ class ErrorReportDialog(QDialog):
         self._save_timer.timeout.connect(self.save_text)
         self.body.textChanged.connect(lambda: self._save_timer.start())
         self.finished.connect(lambda _result: self.save_text())
+        self.finished.connect(self._finished)
         # Changes to the screenshot choice require rebuilding the ZIP; do not
         # silently leave an excluded screenshot in an earlier prepared attachment.
         self.include_screenshot.toggled.connect(self.invalidate_bundle)
@@ -253,6 +257,7 @@ class ErrorReportDialog(QDialog):
         self.include_screenshot.setEnabled(self.task is None and not self.record["image"].isNull())
 
     def invalidate_bundle(self) -> None:
+        self._remove_bundle(self.attachment)
         self.attachment = None
         self.path_label.clear()
         self.set_ready(False)
@@ -300,8 +305,22 @@ class ErrorReportDialog(QDialog):
     @Slot(object)
     def bundle_ready(self, attachment: Path) -> None:
         self.task = None
+        if self._closed:
+            self._remove_bundle(attachment)
+            self.deleteLater()
+            return
+        self._remove_bundle(self.attachment)
         self.attachment = attachment
-        self.path_label.setText(str(attachment))
+        try:
+            prune_report_bundles(self.controller.directory, {
+                dialog.attachment for dialog in self.controller.dialogs.values()
+                if dialog.attachment is not None
+            } | {attachment})
+        except OSError:
+            LOG.exception("Unable to prune older generated reports")
+        with zipfile.ZipFile(attachment) as archive:
+            contents = "\n".join(archive.namelist())
+        self.path_label.setText(str(attachment) + "\n" + contents)
         self.set_ready(True)
         self.retranslate()
         if self.save_text():
@@ -310,6 +329,9 @@ class ErrorReportDialog(QDialog):
     @Slot(str)
     def failed(self, detail: str) -> None:
         self.task = None
+        if self._closed:
+            self.deleteLater()
+            return
         self.set_ready(self.attachment is not None)
         self.retranslate()
         self.status.setText(tr("error_report.failed", detail=detail))
@@ -372,6 +394,9 @@ class ErrorReportDialog(QDialog):
     @Slot(object)
     def eml_ready(self, path: Path) -> None:
         self.task = None
+        if self._closed:
+            self.deleteLater()
+            return
         self.set_ready(True)
         self.retranslate()
         # Do not launch another application after the user closed the dialog.
@@ -384,3 +409,30 @@ class ErrorReportDialog(QDialog):
     def closeEvent(self, event) -> None:
         self.save_text()
         super().closeEvent(event)
+
+    def _finished(self, _result: int) -> None:
+        self._closed = True
+        self._save_timer.stop()
+        if self.task is None:
+            self.deleteLater()
+
+    def _remove_bundle(self, attachment: Path | None) -> None:
+        if attachment is None:
+            return
+        root = self.controller.directory.resolve()
+        folder = attachment.parent.resolve()
+        if folder.parent != root or attachment.name != self.record["event"].code + ".zip":
+            LOG.error("Refusing to remove report outside its owned directory")
+            return
+        for name in (attachment.name, "email.eml", "email.txt"):
+            path = folder / name
+            if path.is_symlink() or path.resolve().parent != folder:
+                continue
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                LOG.exception("Unable to remove superseded error report %s", path)
+        try:
+            folder.rmdir()  # Only remove an empty directory, never unrelated files.
+        except OSError:
+            pass

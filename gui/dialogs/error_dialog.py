@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import logging
+
 """Unified user-facing error dialog backed by an ErrorEvent."""
 
 from collections.abc import Callable, Mapping
@@ -232,6 +234,7 @@ class ErrorDialog(QDialog):
         try:
             accepted = handler(self.error_event)
         except Exception:
+            logging.getLogger(__name__).exception("Error action handler failed: %s", action)
             for button in self.action_buttons.values():
                 button.setEnabled(True)
             self._action_status_key = "errors.action_failed"

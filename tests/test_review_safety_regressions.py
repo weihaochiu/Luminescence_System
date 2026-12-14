@@ -47,6 +47,7 @@ class ReviewSafetyTests(unittest.TestCase):
 
     def test_trigger_cleanup_can_retry_after_sdk_failure(self):
         camera = _FakeMonoCamera()
+        camera.get_ExpTimeRange = lambda: (100, 1_000_000, 1000)
         controller, _ = _open(camera)
         self.addCleanup(controller.close_camera)
         controller.prepare_software_triggered_capture(500000, 200)

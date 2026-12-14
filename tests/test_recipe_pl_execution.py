@@ -25,6 +25,7 @@ def pl_recipe():
     recipe = Recipe()
     recipe.polarity.enabled = False
     recipe.dark_iv.enabled = False
+    recipe.el_matrix.shared_dark_stabilization_s = 0
     recipe.el_matrix.current_density_ma_cm2 = [2]
     recipe.el_matrix.exposures_ms = [500]
     recipe.el_matrix.gains_percent = [200]
@@ -89,12 +90,12 @@ class RecipePLExecutionTests(unittest.TestCase):
             result = runner.run()
             self.assertEqual(11, result["captures"])
             rows = self.records(runner)
-            self.assertEqual(["EL"] + ["PL_OC"] * 2 + ["PL_SC"] * 3 + ["DARK"] * 5,
+            self.assertEqual(["DARK", "EL", "DARK"] + ["PL_OC"] * 2 + ["DARK"] * 3 + ["PL_SC"] * 3,
                              [row["MeasurementType"] for row in rows])
-            self.assertEqual([500, 500, 1000, 1000, 1000], [float(row["Exposure"]) for row in rows[-5:]])
+            self.assertEqual([500, 500, 1000, 1000, 1000], [float(row["Exposure"]) for row in rows if row["MeasurementType"] == "DARK"])
             self.assertEqual(2, len([item for item in hardware.events if isinstance(item, tuple) and item[0] == "ae"]))
             self.assertIn(("set_voltage", 0.0, 20.0), hardware.events)
-            self.assertLess(hardware.events.index("pl_off"), hardware.events.index("prepare_dark"))
+            self.assertLess(hardware.events.index("prepare_dark"), hardware.events.index(("pl_on", 1, 128)))
             self.assertTrue(hardware.safe)
 
     def test_pl_only_multiple_channels_share_roi_and_matched_pixel_csv_dark(self):
@@ -115,7 +116,7 @@ class RecipePLExecutionTests(unittest.TestCase):
             result = runner.run()
             self.assertEqual(6, result["captures"])
             rows = self.records(runner)
-            self.assertEqual(["PL_OC", "PL_SC", "PL_OC", "PL_SC"], [row["MeasurementType"] for row in rows[:4]])
+            self.assertEqual(["PL_OC", "PL_SC", "PL_OC", "PL_SC"], [row["MeasurementType"] for row in rows if row["MeasurementType"] != "DARK"])
             self.assertFalse(any(row["MeasurementType"] == "EL" for row in rows))
             for row in rows:
                 self.assertEqual(rois[row["Channel"]], json.loads(row["ChannelROI"]))
@@ -142,7 +143,7 @@ class RecipePLExecutionTests(unittest.TestCase):
             runner = self.runner(recipe, hardware, directory)
             with self.assertRaises(MeasurementCancelled):
                 runner.run()
-            self.assertEqual(["PL_OC"], [row["MeasurementType"] for row in self.records(runner)])
+            self.assertEqual(["DARK", "PL_OC"], [row["MeasurementType"] for row in self.records(runner)])
             self.assertIn("pl_off", hardware.events)
             self.assertTrue(hardware.safe)
 

@@ -62,6 +62,7 @@ class CameraStartupError(RuntimeError):
 
 
 class SDKAutoExposureMode(str, Enum):
+    UNKNOWN = "Unknown"
     MANUAL = "Manual"
     CONTINUOUS = "Continuous"
     ONCE = "Once"
@@ -76,6 +77,7 @@ class CameraController(QObject):
     camera_opened = Signal(object)
     camera_closing = Signal()
     camera_closed = Signal()
+    hardware_error_occurred = Signal(str)
     exposure_changed = Signal(int, int)
     exposure_status_changed = Signal(object, object, object)
     effective_dn_status_changed = Signal(object)
@@ -370,6 +372,7 @@ class CameraController(QObject):
             self._auto_exposure_range = capabilities.get("auto_exposure_range")
             # Policy is configured while stopped; metering rectangles belong
             # to the running pipeline and must be verified AFTER Start.
+            requested_continuous = self._continuous_auto_exposure_requested
             self._disable_sdk_auto_exposure(require_readback=True)
             self._configure_sdk_auto_exposure_parameters(camera)
             self._start_stream()
@@ -384,7 +387,7 @@ class CameraController(QObject):
             )
             self._refresh_ae_calibration_profile()
             self._write_sdk_auto_exposure_target(camera)
-            if self._continuous_auto_exposure_requested and ae_roi_ready:
+            if requested_continuous and ae_roi_ready:
                 self._enable_sdk_auto_exposure(SDKAutoExposureMode.CONTINUOUS)
             else:
                 self._disable_sdk_auto_exposure(require_readback=True)
@@ -511,6 +514,9 @@ class CameraController(QObject):
 
     def close_camera(self) -> None:
         was_open = self._camera is not None
+        # Invalidate queued native callbacks before closing the handle.
+        self._stream_generation += 1
+        self._ae_operation_generation += 1
         calibration_was_running = self._ae_calibration_run is not None
         self._ae_calibration_timer.stop()
         if calibration_was_running and self._camera is not None:
@@ -527,9 +533,13 @@ class CameraController(QObject):
         self._camera_status_timer.stop()
         if self._camera is not None:
             try:
+                self._camera.Stop()
+            except Exception:
+                LOG.exception("Failed to stop camera acquisition before Close")
+            try:
                 self._camera.Close()
             except Exception:
-                pass
+                LOG.exception("Failed to close camera SDK handle")
         self._camera = None
         self._device = None
         self._buffer = None
@@ -635,7 +645,25 @@ class CameraController(QObject):
                 )
             self.status_changed.emit(tr("camera.status_resolution", width=self._width, height=self._height))
         except Exception as exc:
+            self._invalidate_failed_configuration("Resolution change", exc)
             self.error_occurred.emit(self._format_error(tr("camera.error_resolution"), exc))
+
+    def _invalidate_failed_configuration(self, stage: str, error: Exception) -> None:
+        """Do not retain a previous stream's ready flag after partial setup."""
+        self._stream_generation += 1
+        self._scientific_frame_validated = False
+        self._scientific_pull_error_reported = True
+        self._auto_exposure_roi_verified = False
+        self._auto_exposure_roi_verification_status = "ConfigurationFailed"
+        self._buffer = None
+        self._fps_timer.stop()
+        if self._camera is not None:
+            try:
+                self._camera.Stop()
+            except Exception:
+                LOG.exception("%s: failed to stop partially configured stream", stage)
+        self.status_changed.emit(tr("camera.status_configuration_failed"))
+        self.hardware_error_occurred.emit(self._format_error(stage, error))
 
     def set_auto_exposure_roi(
         self, x: int, y: int, width: int, height: int
@@ -702,6 +730,7 @@ class CameraController(QObject):
         emit_status: bool = True,
     ) -> bool:
         requested: tuple[int, int, int, int] | None = None
+        previous_roi = self._auto_exposure_roi_readback if self._auto_exposure_roi_verified else None
         try:
             requested = self._validate_auto_exposure_roi(roi)
         except (TypeError, ValueError) as exc:
@@ -746,6 +775,7 @@ class CameraController(QObject):
             self._set_auto_exposure_roi_failure(
                 requested, "WriteFailed", "AE_ROI_WRITE_FAILED", str(exc)
             )
+            self._restore_ae_after_roi_failure(previous_mode, previous_roi)
             if emit_status:
                 self._emit_effective_dn_status()
             return False
@@ -755,6 +785,7 @@ class CameraController(QObject):
             self._set_auto_exposure_roi_failure(
                 requested, "ReadbackFailed", "AE_ROI_READBACK_FAILED", str(exc)
             )
+            self._restore_ae_after_roi_failure(previous_mode, previous_roi)
             if emit_status:
                 self._emit_effective_dn_status()
             return False
@@ -766,6 +797,7 @@ class CameraController(QObject):
                 "AE_ROI_VERIFY_FAILED",
                 f"requested={requested} readback={readback}",
             )
+            self._restore_ae_after_roi_failure(previous_mode, previous_roi)
             if emit_status:
                 self._emit_effective_dn_status()
             return False
@@ -786,15 +818,37 @@ class CameraController(QObject):
                 self._configure_sdk_auto_exposure_parameters(self._camera)
                 self._enable_sdk_auto_exposure(previous_mode)
             except Exception as exc:
-                self._set_auto_exposure_roi_failure(
-                    requested, "RestoreAEFailed", "AE_ROI_VERIFY_FAILED", str(exc)
-                )
+                # The ROI readback succeeded; AE mode restoration is a
+                # separate failure and must not erase that evidence.
+                self._auto_exposure_roi_verification_status = "VerifiedAERestoreFailed"
+                self._auto_exposure_roi_error = str(exc)
+                LOG.exception("AE_ROI_RESTORE_AE_FAILED requested=%s", requested)
                 if emit_status:
                     self._emit_effective_dn_status()
                 return False
         if emit_status:
             self._emit_effective_dn_status()
         return True
+
+    def _restore_ae_after_roi_failure(self, mode, previous_roi) -> None:
+        if mode not in {SDKAutoExposureMode.CONTINUOUS, SDKAutoExposureMode.ONCE} or previous_roi is None:
+            return
+        try:
+            sdk_call("ROI rollback", self._camera.put_AEAuxRect, *previous_roi)
+            actual = tuple(sdk_call("ROI rollback", self._camera.get_AEAuxRect))
+            if actual != previous_roi:
+                raise RuntimeError(f"ROI rollback mismatch: expected={previous_roi}, actual={actual}")
+            self._auto_exposure_roi_requested = previous_roi
+            self._auto_exposure_roi_readback = actual
+            self._auto_exposure_roi_verified = True
+            self._auto_exposure_roi_mode = (
+                "FullImage" if previous_roi == (0, 0, self._width, self._height) else "CustomROI"
+            )
+            self._auto_exposure_roi_verification_status += "RolledBack"
+            self._refresh_ae_calibration_profile()
+            self._enable_sdk_auto_exposure(mode)
+        except Exception:
+            LOG.exception("Failed to restore previous ROI/AE after ROI configuration failure")
 
     def _set_auto_exposure_roi_failure(
         self,
@@ -824,19 +878,44 @@ class CameraController(QObject):
             error,
         )
 
-    def set_manual_exposure(self, exposure_us: int, gain: int) -> None:
+    def set_manual_exposure(self, exposure_us: int, gain: int, *, raise_on_error: bool = False) -> None:
         if self._camera is None:
+            if raise_on_error:
+                raise RuntimeError("Camera is not connected")
             return
         try:
-            exposure_us = validate_official_exposure_us(exposure_us)
+            exposure_us, gain = self._validate_exposure_gain(exposure_us, gain)
             self._continuous_auto_exposure_requested = False
             self._disable_sdk_auto_exposure(require_readback=True)
             self._camera.put_ExpoTime(int(exposure_us))
             self._camera.put_ExpoAGain(int(gain))
+            self._verify_exposure_gain(exposure_us, gain)
             self._emit_exposure()
             self.status_changed.emit(tr("camera.status_manual_applied"))
         except Exception as exc:
             self.error_occurred.emit(self._format_error(tr("camera.error_manual_apply"), exc))
+            if raise_on_error:
+                raise
+
+    def _validate_exposure_gain(self, exposure_us: int, gain: int) -> tuple[int, int]:
+        exposure_us = validate_official_exposure_us(exposure_us)
+        if isinstance(gain, bool) or not isinstance(gain, int) or gain <= 0:
+            raise ValueError("Camera gain must be a positive integer percentage")
+        for label, value, limits in (("Exposure", exposure_us, self._exposure_range),
+                                     ("Gain", gain, self._gain_range)):
+            if limits is not None and not limits[0] <= value <= limits[1]:
+                raise ValueError(f"Camera {label} {value} is outside hardware range {limits[:2]}")
+        return exposure_us, gain
+
+    def set_manual_exposure_verified(self, exposure_us: int, gain: int) -> None:
+        """Worker bridge entry: retain the original SDK exception on failure."""
+        self.set_manual_exposure(exposure_us, gain, raise_on_error=True)
+
+    def _verify_exposure_gain(self, exposure_us: int, gain: int) -> None:
+        actual = (int(sdk_call("Exposure/Gain verification", self._camera.get_ExpoTime)),
+                  int(sdk_call("Exposure/Gain verification", self._camera.get_ExpoAGain)))
+        if actual != (exposure_us, gain):
+            raise RuntimeError(f"Camera Exposure/Gain readback mismatch: requested={(exposure_us, gain)}, actual={actual}")
 
     def prepare_software_triggered_capture(
         self, exposure_us: int, gain: int
@@ -845,7 +924,7 @@ class CameraController(QObject):
 
         if self._camera is None:
             raise RuntimeError("Camera is not connected")
-        exposure_us = validate_official_exposure_us(exposure_us)
+        exposure_us, gain = self._validate_exposure_gain(exposure_us, gain)
         flags = int(getattr(getattr(self._device, "model", None), "flag", 0))
         if not flags & nncam.NNCAM_FLAG_TRIGGER_SOFTWARE:
             raise RuntimeError("Camera does not report software-trigger support")
@@ -872,6 +951,7 @@ class CameraController(QObject):
         if real_exposure_us <= 0:
             raise RuntimeError(f"Invalid camera real exposure: {real_exposure_us} us")
         gain_readback = int(sdk_call("Trigger capture setup", self._camera.get_ExpoAGain))
+        self._verify_exposure_gain(exposure_us, gain)
         sdk_call("Trigger capture setup", self._camera.put_Option, nncam.NNCAM_OPTION_FLUSH, 3)
         self.exposure_changed.emit(setting_exposure_us, gain_readback)
         return {
@@ -967,6 +1047,7 @@ class CameraController(QObject):
             self._emit_effective_dn_status()
             return True
         except Exception as exc:
+            self._continuous_auto_exposure_requested = self._sdk_auto_exposure_mode is SDKAutoExposureMode.CONTINUOUS
             self.error_occurred.emit(self._format_error(tr("camera.error_continuous_ae"), exc))
             return False
 
@@ -978,6 +1059,7 @@ class CameraController(QObject):
             self._start_native_auto_exposure(SDKAutoExposureMode.ONCE)
             self.status_changed.emit(tr("camera.status_waiting_ae"))
         except Exception as exc:
+            self._continuous_auto_exposure_requested = self._sdk_auto_exposure_mode is SDKAutoExposureMode.CONTINUOUS
             self.auto_exposure_result.emit(False, self._format_error(tr("camera.error_start_once_ae"), exc))
 
     def lock_current_exposure(self) -> None:
@@ -1448,6 +1530,13 @@ class CameraController(QObject):
             )
 
     def _write_sdk_auto_exposure_target(self, camera: Any) -> None:
+        if self._ae_calibration_profile is not None:
+            policy = int(sdk_call("Calibrated AE policy", camera.get_Option, nncam.NNCAM_OPTION_AUTOEXP_POLICY))
+            percent = int(sdk_call("Calibrated AE metering", camera.get_Option, nncam.NNCAM_OPTION_AUTOEXPOSURE_PERCENT))
+            self._sdk_auto_exposure_policy_readback = policy
+            self._sdk_auto_exposure_percent_readback = percent
+            if (policy, percent) != (1, 100):
+                raise RuntimeError(f"Calibrated AE requires policy=1/percent=100, read back {policy}/{percent}")
         requested = self._runtime_sdk_target(self._auto_exposure_target_percent)
         self._write_sdk_auto_exposure_target_value(camera, requested)
 
@@ -1463,6 +1552,8 @@ class CameraController(QObject):
         self._sdk_auto_exposure_target = requested
         self._sdk_auto_exposure_target_readback = readback
         if readback != requested:
+            if self._ae_calibration_profile is not None:
+                raise RuntimeError(f"Calibrated AE target mismatch: requested={requested}, actual={readback}")
             LOG.warning(
                 "SDK AutoExpoTarget readback mismatch: requested=%s actual=%s",
                 requested,
@@ -1493,15 +1584,39 @@ class CameraController(QObject):
             raise ValueError("SDK AE enable mode must be Continuous or Once")
         enable_value = 1 if mode is SDKAutoExposureMode.CONTINUOUS else 2
         self._ae_operation_generation += 1
-        sdk_call("Enable AE", self._camera.put_AutoExpoEnable, enable_value)
-        readback = int(sdk_call("Enable AE", self._camera.get_AutoExpoEnable))
-        self._sdk_auto_exposure_enable_readback = readback
+        readback = self._set_sdk_ae_enable(enable_value, require_readback=True)
         if readback != enable_value:
             raise RuntimeError(
                 f"SDK AutoExpoEnable requested {enable_value}, read back {readback}"
             )
-        self._sdk_auto_exposure_mode = mode
         self._log_sdk_ae_calibration("AEStateChanged")
+
+    def _sync_sdk_ae_readback(self, readback: int | None) -> None:
+        self._sdk_auto_exposure_enable_readback = readback
+        self._sdk_auto_exposure_mode = {
+            0: SDKAutoExposureMode.MANUAL, 1: SDKAutoExposureMode.CONTINUOUS,
+            2: SDKAutoExposureMode.ONCE,
+        }.get(readback, SDKAutoExposureMode.UNKNOWN)
+        self._continuous_auto_exposure_requested = self._sdk_auto_exposure_mode is SDKAutoExposureMode.CONTINUOUS
+
+    def _set_sdk_ae_enable(self, requested: int, *, require_readback: bool) -> int | None:
+        self._sync_sdk_ae_readback(None)
+        try:
+            sdk_call("AE mode", self._camera.put_AutoExpoEnable, requested)
+        except Exception:
+            try:
+                self._sync_sdk_ae_readback(int(self._camera.get_AutoExpoEnable()))
+            except Exception:
+                LOG.exception("AE mode readback unavailable after failed write")
+            raise
+        try:
+            actual = int(sdk_call("AE mode", self._camera.get_AutoExpoEnable))
+        except Exception:
+            if require_readback:
+                raise
+            return None
+        self._sync_sdk_ae_readback(actual)
+        return actual
 
     def _disable_sdk_auto_exposure(self, *, require_readback: bool) -> None:
         # Stream reuse must not let a queued result from an earlier AE run
@@ -1511,19 +1626,11 @@ class CameraController(QObject):
             self._sdk_auto_exposure_mode = SDKAutoExposureMode.MANUAL
             self._sdk_auto_exposure_enable_readback = 0
             return
-        sdk_call("Disable AE", self._camera.put_AutoExpoEnable, 0)
-        try:
-            readback = int(sdk_call("Disable AE", self._camera.get_AutoExpoEnable))
-        except Exception:
-            if require_readback:
-                raise
-            readback = None
-        self._sdk_auto_exposure_enable_readback = readback
+        readback = self._set_sdk_ae_enable(0, require_readback=require_readback)
         if require_readback and readback != 0:
             raise RuntimeError(
                 f"SDK AutoExpoEnable requested 0, read back {readback}"
             )
-        self._sdk_auto_exposure_mode = SDKAutoExposureMode.MANUAL
         self._log_sdk_ae_calibration("AEStateChanged")
 
     def _log_sdk_ae_calibration(self, reason: str) -> None:
@@ -1601,11 +1708,20 @@ class CameraController(QObject):
         exposure = state.get("ExposureReadbackUs")
         gain = state.get("GainReadback")
         mode = str(state.get("AutoExposureMode") or SDKAutoExposureMode.MANUAL.value)
+        if mode.casefold() not in {"manual", "continuous", "once"}:
+            raise ValueError(f"Cannot restore unknown AE mode: {mode}")
+        mode = mode.capitalize()
+        current_exposure, current_gain = self.current_exposure()
+        exposure, gain = self._validate_exposure_gain(
+            exposure if exposure is not None else current_exposure,
+            gain if gain is not None else current_gain,
+        )
         self._disable_sdk_auto_exposure(require_readback=True)
         if exposure is not None:
             self._camera.put_ExpoTime(int(exposure))
         if gain is not None:
             self._camera.put_ExpoAGain(int(gain))
+        self._verify_exposure_gain(exposure, gain)
         if mode == SDKAutoExposureMode.CONTINUOUS.value:
             self._continuous_auto_exposure_requested = True
             self._configure_sdk_auto_exposure_parameters(self._camera)
@@ -2195,7 +2311,7 @@ class CameraController(QObject):
     ) -> int | None:
         try:
             value = int(operation())
-            LOG.info("Camera startup diagnostic: %s -> %s", name, value)
+            LOG.debug("Camera startup diagnostic: %s -> %s", name, value)
             return value
         except Exception as exc:
             LOG.warning("Camera startup diagnostic unavailable at %s: %s", name, exc)
@@ -2232,6 +2348,13 @@ class CameraController(QObject):
             )
 
     def _start_stream(self) -> None:
+        try:
+            self._start_stream_unchecked()
+        except Exception as exc:
+            self._invalidate_failed_configuration("Stream startup", exc)
+            raise
+
+    def _start_stream_unchecked(self) -> None:
         if self._camera is None:
             return
         if self._scientific_pull_bits != 16 or not self._camera_is_mono:
@@ -2374,7 +2497,9 @@ class CameraController(QObject):
             self.error_occurred.emit(tr("camera.error_connection_lost"))
         elif event_code in (nncam.NNCAM_EVENT_ERROR, nncam.NNCAM_EVENT_NOFRAMETIMEOUT,
                             nncam.NNCAM_EVENT_TRIGGERFAIL, nncam.NNCAM_EVENT_NOPACKETTIMEOUT):
-            self.error_occurred.emit(tr("camera.error_sdk_event", code=f"0x{event_code:04X}"))
+            message = tr("camera.error_sdk_event", code=f"0x{event_code:04X}")
+            self.hardware_error_occurred.emit(message)
+            self.error_occurred.emit(message)
 
     def _update_alignment_verification(self, scientific: np.ndarray) -> None:
         verifier = self._alignment_verifier
@@ -2469,6 +2594,11 @@ class CameraController(QObject):
                 )
             except Exception as exc:
                 raise CameraStartupError("PullImageV4(bits=16)", exc) from exc
+            actual_size = (int(frame_info.v3.width), int(frame_info.v3.height))
+            if actual_size != (self._width, self._height):
+                raise CameraStartupError("MONO16 frame dimensions", RuntimeError(
+                    f"SDK frame dimensions {actual_size} do not match configured {(self._width, self._height)}"
+                ))
             row_words = self._pitch // 2
             rows = np.frombuffer(self._buffer, dtype="<u2").reshape(
                 self._height, row_words
@@ -2638,7 +2768,9 @@ class CameraController(QObject):
             if not self._scientific_pull_error_reported:
                 self._scientific_pull_error_reported = True
                 LOG.exception("Camera scientific frame validation failed: %s", exc)
-                self.error_occurred.emit(self._format_error(tr("camera.error_read_frame"), exc))
+                message = self._format_error(tr("camera.error_read_frame"), exc)
+                self.hardware_error_occurred.emit(message)
+                self.error_occurred.emit(message)
 
     def _effective_dn_status(self) -> dict[str, Any]:
         target_dn = (
@@ -2749,7 +2881,11 @@ class CameraController(QObject):
             frame_count, elapsed_ms, total_frames = self._camera.get_FrameRate()
             fps = (frame_count * 1000.0 / elapsed_ms) if elapsed_ms else 0.0
             self.fps_changed.emit(fps, total_frames)
+            self._frame_rate_error_logged = False
         except Exception:
+            if not getattr(self, "_frame_rate_error_logged", False):
+                LOG.exception("Camera frame-rate query failed; subsequent failures suppressed until recovery")
+                self._frame_rate_error_logged = True
             self.fps_changed.emit(0.0, 0)
 
     @staticmethod
@@ -2760,9 +2896,9 @@ class CameraController(QObject):
             if hr is not None:
                 return (
                     f"{prefix}\nStage: {stage}\n"
-                    f"SDK HRESULT: 0x{hr & 0xFFFFFFFF:08X}"
+                    f"SDK HRESULT: 0x{hr & 0xFFFFFFFF:08X}\nError: {exc}"
                 )
             return f"{prefix}\nStage: {stage}\nError: {exc}"
         if hr is not None:
-            return f"{prefix}（SDK HRESULT 0x{hr & 0xFFFFFFFF:08X}）"
+            return f"{prefix}（SDK HRESULT 0x{hr & 0xFFFFFFFF:08X}）：{exc}"
         return f"{prefix}：{exc}"

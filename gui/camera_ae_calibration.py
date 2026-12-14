@@ -3,6 +3,7 @@ from __future__ import annotations
 """RisingCam SDK AE target to scientific Effective-DN calibration."""
 
 import json
+import logging
 import math
 import os
 from dataclasses import asdict, dataclass, field
@@ -13,6 +14,9 @@ from typing import Any, Iterable
 
 from core.i18n import tr
 from uuid import uuid4
+from .sdk import nncam
+
+LOG = logging.getLogger(__name__)
 
 
 # Version 3 requires verified top-down scientific rows. Older custom-ROI
@@ -199,12 +203,13 @@ class AECalibrationProfile:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "AECalibrationProfile":
+        _validate_profile_payload(payload)
         points = tuple(AECalibrationPoint(**item) for item in payload.get("points", []))
         mapping = {
             int(key): int(value)
             for key, value in dict(payload.get("target_mapping", {})).items()
         }
-        return cls(
+        profile = cls(
             profile_id=str(payload["profile_id"]),
             camera_model=str(payload.get("camera_model", "")),
             camera_serial=str(payload.get("camera_serial", "")),
@@ -222,6 +227,71 @@ class AECalibrationProfile:
             valid=bool(payload.get("valid", False)),
             invalid_reason=str(payload.get("invalid_reason", "")),
         )
+        if profile.valid:
+            if set(mapping) != set(CALIBRATION_TARGET_PERCENTS):
+                raise ValueError("Valid calibration profile requires all target mappings")
+            valid, reason = validate_monotonic_points(points)
+            if not valid:
+                raise ValueError(reason)
+        return profile
+
+
+def _validate_profile_payload(payload: Any) -> None:
+    if not isinstance(payload, dict):
+        raise ValueError("Calibration profile must be an object")
+
+    def integer(value, minimum, maximum, label):
+        if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+            raise ValueError(f"Invalid calibration {label}: {value!r}")
+
+    for key in ("profile_id", "camera_model", "camera_serial", "resolution", "created_at"):
+        if not isinstance(payload.get(key), str):
+            raise ValueError(f"Invalid calibration {key}")
+    if not payload["profile_id"]:
+        raise ValueError("Missing calibration profile id")
+    datetime.fromisoformat(payload["created_at"])
+    integer(payload.get("width"), 1, 100000, "width")
+    integer(payload.get("height"), 1, 100000, "height")
+    integer(payload.get("sensor_bit_depth"), 8, 16, "bit depth")
+    if payload["resolution"] != f"{payload['width']}x{payload['height']}":
+        raise ValueError("Calibration resolution does not match geometry")
+    if payload.get("raw_value_alignment") not in {"left", "right"}:
+        raise ValueError("Invalid calibration DN alignment")
+    roi = payload.get("ae_roi")
+    if not isinstance(roi, (list, tuple)) or len(roi) != 4:
+        raise ValueError("Calibration ROI must have four coordinates")
+    for index, value in enumerate(roi):
+        integer(value, 0 if index < 2 else 1, 100000, "ROI")
+    if roi[0] + roi[2] > payload["width"] or roi[1] + roi[3] > payload["height"]:
+        raise ValueError("Calibration ROI exceeds image")
+    integer(payload.get("sdk_ae_policy", 1), 0, 3, "AE policy")
+    integer(payload.get("sdk_autoexposure_percent", 100), 1, 100, "metering percent")
+    if not isinstance(payload.get("valid", False), bool):
+        raise ValueError("Calibration valid must be a boolean")
+    points, mapping = payload.get("points"), payload.get("target_mapping")
+    if not isinstance(points, list) or not isinstance(mapping, dict):
+        raise ValueError("Invalid calibration points or target mapping")
+    for target, value in mapping.items():
+        if str(target) not in {str(item) for item in CALIBRATION_TARGET_PERCENTS}:
+            raise ValueError("Invalid calibration target percentage")
+        integer(value, nncam.NNCAM_AETARGET_MIN, nncam.NNCAM_AETARGET_MAX, "SDK target")
+    for point in points:
+        if not isinstance(point, dict):
+            raise ValueError("Invalid calibration point")
+        for key in ("sdk_target", "sdk_target_readback"):
+            integer(point.get(key), nncam.NNCAM_AETARGET_MIN, nncam.NNCAM_AETARGET_MAX, key)
+        for key in ("converged", "saturated", "low_signal"):
+            if key in point and not isinstance(point[key], bool):
+                raise ValueError(f"Calibration {key} must be boolean")
+        for key, maximum in (("mean_effective_dn", (1 << payload["sensor_bit_depth"]) - 1),
+                             ("mean_effective_dn_percent", 100)):
+            value = point.get(key)
+            if value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))
+                                      or not math.isfinite(value) or not 0 <= value <= maximum):
+                raise ValueError(f"Invalid calibration {key}")
+        for key in ("exposure_us", "gain_percent"):
+            if point.get(key) is not None:
+                integer(point[key], 1, 2**31 - 1, key)
 
 
 def _usable_points(points: Iterable[AECalibrationPoint]) -> list[AECalibrationPoint]:
@@ -352,13 +422,17 @@ class AECalibrationProfileStore:
             return
         try:
             payload = json.loads(self.path.read_text(encoding="utf-8"))
-            if int(payload.get("schema_version", 0)) != CALIBRATION_SCHEMA_VERSION:
+            if not isinstance(payload, dict) or payload.get("schema_version") != CALIBRATION_SCHEMA_VERSION:
                 return
-            self._profiles = [
-                AECalibrationProfile.from_dict(item)
-                for item in payload.get("profiles", [])
-            ]
+            if not isinstance(payload.get("profiles"), list):
+                raise ValueError("Calibration profiles must be an array")
+            for item in payload["profiles"]:
+                try:
+                    self._profiles.append(AECalibrationProfile.from_dict(item))
+                except (ValueError, TypeError, KeyError, OverflowError):
+                    LOG.warning("Skipping invalid camera AE calibration profile", exc_info=True)
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
+            LOG.warning("Camera AE calibration store is unreadable; calibration disabled", exc_info=True)
             self._profiles = []
 
     def matching(self, identity: AECalibrationIdentity | None) -> AECalibrationProfile | None:

@@ -38,7 +38,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
 
     def test_same_measurement_widgets_are_rearranged_without_emergency_duplicate(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         bar = MeasurementControlBar()
         positions = {}
         for mode in (LayoutMode.WIDE, LayoutMode.STANDARD, LayoutMode.COMPACT):
@@ -54,7 +54,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
 
     def test_path_data_and_dpi_aware_size_policy_are_preserved(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         bar = MeasurementControlBar()
         path = r"D:\Research\Perovskite\EL Measurement\2026\August\very-long-path"
         bar.measurement_path_edit.setText(path)
@@ -70,7 +70,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
 
     def test_main_window_required_geometries_keep_emergency_and_live_view_visible(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         from gui.main_window import MainWindow
 
         with TemporaryDirectory() as runtime_dir:
@@ -118,7 +118,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
 
     def test_runtime_font_change_refreshes_control_metrics(self) -> None:
         if self.app is None:
-            self.skipTest("A non-GUI Qt application already exists")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         from PySide6.QtWidgets import QWidget
         from gui.responsive_layout import ResponsiveLayoutManager
 

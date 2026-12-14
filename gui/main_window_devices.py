@@ -128,6 +128,9 @@ class MainWindowDeviceMixin:
         compliance: float,
         area_cm2: float,
     ) -> None:
+        from .configuration_recovery import ensure_configuration_ready
+        if not ensure_configuration_ready(self):
+            return
         try:
             if hasattr(self, "light_service"):
                 if not self._prepare_light_for_measurement("manual"):

@@ -253,7 +253,7 @@ class RelayTests(unittest.TestCase):
 
     def test_dialog_reopen_refreshes_same_controller_state(self) -> None:
         if self.app is None:
-            self.skipTest("A QCoreApplication already owns the full-suite process")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         self.transport.bitmask = 0b00000011
         before = self.transport.read_calls
         first = RelaySettingsDialog(self.store, self.service)
@@ -269,7 +269,7 @@ class RelayTests(unittest.TestCase):
 
     def test_save_does_not_reset_runtime_or_change_hardware(self) -> None:
         if self.app is None:
-            self.skipTest("A QCoreApplication already owns the full-suite process")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         self.service.channel_on(1)
         writes_before = list(self.transport.writes)
         handle_before = self.controller.handle
@@ -375,7 +375,7 @@ class RelayTests(unittest.TestCase):
 
     def test_dialog_marks_dynamic_routing_relays_as_dedicated(self) -> None:
         if self.app is None:
-            self.skipTest("A QCoreApplication already owns the full-suite process")
+            self.fail("Qt test setup created QCoreApplication instead of QApplication")
         dialog = RelaySettingsDialog(self.store, self.service)
         try:
             self.assertFalse(dialog.channel_on_buttons[5].isEnabled())

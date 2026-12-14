@@ -156,7 +156,7 @@ class CaptureRunnerTests(unittest.TestCase):
             camera = FakeCamera(); phases=[]; plan = CapturePlan(RunMode.QUICK, (CaptureCondition(100, 50),), 1, 1, 0)
             result = CaptureRunner(camera, plan, temporary, ROI(0, 0, 16, 12), confirm_phase=lambda phase,payload: phases.append(phase) or True).run()
             self.assertIn("LIGHT", phases); self.assertIn("DARK", phases)
-            dark = next(result.session_dir.rglob("DARK_*.json")); payload=json.loads(dark.read_text(encoding="utf-8")); self.assertEqual("DARK",payload["frame_type"]); self.assertEqual(100,payload["MatchingGain"]); self.assertEqual(50,payload["MatchingExposure"])
+            dark = next(iter(sorted(result.session_dir.rglob("DARK_*.json")))); payload=json.loads(dark.read_text(encoding="utf-8")); self.assertEqual("DARK",payload["frame_type"]); self.assertEqual(100,payload["MatchingGain"]); self.assertEqual(50,payload["MatchingExposure"])
 
     def test_adaptive_early_stop_records_skipped_conditions(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -192,7 +192,7 @@ class IOAndRawTests(unittest.TestCase):
 
     def test_unknown_alignment_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
-            root=Path(temporary); write_synthetic_dataset(root,exposures=(50,),repeats=1,dark_repeats=0); sidecar=next(root.rglob("*.json")); payload=json.loads(sidecar.read_text()); payload["RawValueAlignment"]="unknown"; atomic_write_json(sidecar,payload)
+            root=Path(temporary); write_synthetic_dataset(root,exposures=(50,),repeats=1,dark_repeats=0); sidecar=next(iter(sorted(root.rglob("*.json")))); payload=json.loads(sidecar.read_text()); payload["RawValueAlignment"]="unknown"; atomic_write_json(sidecar,payload)
             frames,_=load_folder(root)
             with self.assertRaises(ValueError): effective_array(frames[0])
 

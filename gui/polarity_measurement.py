@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from enum import Enum
 import logging
 import math
@@ -34,14 +35,50 @@ class PolarityWiringSession:
 
     @classmethod
     def from_prepared_results(cls, results: Iterable[Mapping[str, Any]]) -> PolarityWiringSession:
-        # Only the current run's ROI snapshot is supplied by the caller.
+        selected: PolarityWiringSession | None = None
+        selected_factor: int | None = None
         for result in results:
-            if (result.get("manual_wiring_scope") == "MEASUREMENT"
-                    and result.get("polarity_source") == "MANUAL_WIRING"
-                    and result.get("polarity_check_status") == "COMPLETED"):
-                return cls(WiringSelection(result["manual_wiring"], "MEASUREMENT"),
-                           result["manual_wiring_origin_channel"], result["manual_confirmed_at"])
-        return cls()
+            if not isinstance(result, Mapping):
+                raise ValueError(tr("polarity.prepared_invalid"))
+            if result.get("polarity_source") != "MANUAL_WIRING":
+                continue
+            try:
+                wiring = result["manual_wiring"]
+                details = wiring_details(wiring)
+                scope = result["manual_wiring_scope"]
+                origin = result["manual_wiring_origin_channel"]
+                timestamp = result["manual_confirmed_at"]
+                if (details is None or scope not in ("CHANNEL", "MEASUREMENT")
+                        or not isinstance(origin, str) or not origin.strip()
+                        or not isinstance(timestamp, str)
+                        or datetime.fromisoformat(timestamp).tzinfo is None
+                        or result.get("polarity_check_status") != "COMPLETED"
+                        or result.get("polarity_factor") != details["factor"]):
+                    raise ValueError("incomplete manual wiring snapshot")
+            except (KeyError, TypeError, ValueError) as exc:
+                raise ValueError(tr("polarity.prepared_invalid")) from exc
+            if scope == "MEASUREMENT":
+                if selected_factor is not None and selected_factor != details["factor"]:
+                    raise ValueError(tr("polarity.prepared_conflict"))
+                if selected is None:
+                    selected = cls(WiringSelection(wiring, scope), origin, timestamp)
+                    selected_factor = details["factor"]
+        return selected or cls()
+
+
+def wiring_details(key: str) -> dict[str, Any] | None:
+    """Persist the exact displayed diagrams and contacts alongside the decision."""
+    from .polarity_wiring import WIRING_CHOICES, WIRING_GROUPS, WiringGroup
+    choice = next((item for item in (*WIRING_GROUPS, *WIRING_CHOICES) if item.key == key), None)
+    if choice is None:
+        return None
+    indices = choice.diagram_indices if isinstance(choice, WiringGroup) else (WIRING_CHOICES.index(choice),)
+    return {"group": choice.key if isinstance(choice, WiringGroup) else None,
+            "structure": None if isinstance(choice, WiringGroup) else choice.structure,
+            "diagrams": [index + 1 for index in indices],
+            "structures": [WIRING_CHOICES[index].structure for index in indices],
+            "red_contact": choice.red_layer, "black_contact": choice.black_layer,
+            "factor": choice.factor}
 
 
 @dataclass(frozen=True)
@@ -67,6 +104,7 @@ class PolarityMeasurementResult:
     manual_wiring_scope: str = ""
     manual_wiring_origin_channel: str = ""
     manual_wiring_reused: bool = False
+    wiring_measurement_scope_allowed: bool = True
 
     @property
     def needs_wiring_selection(self) -> bool:
@@ -116,6 +154,7 @@ class PolarityMeasurementResult:
             "manual_wiring_scope": self.manual_wiring_scope or None,
             "manual_wiring_origin_channel": self.manual_wiring_origin_channel or None,
             "manual_wiring_reused": self.manual_wiring_reused,
+            "manual_wiring_details": wiring_details(self.manual_wiring) if self.manual_wiring else None,
             "automatic_validity_result": "INVALID" if self.manual_wiring or self.factor is None else "VALID",
         }
 
@@ -283,7 +322,8 @@ class PolarityMeasurementService:
                 failure_reason,
             )
             log = LOG.info if factor is not None else LOG.warning
-            log("POLARITY_MEASUREMENT %s", result.to_dict())
+            log("POLARITY_MEASUREMENT result=%s factor=%s; statistics recorded in POLARITY_DECISION",
+                result.state, result.factor)
             return result
         except PolarityMeasurementError as exc:
             self._enrich_failure_diagnostics(

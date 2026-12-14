@@ -15,7 +15,7 @@ import time
 
 from core.software_update import (
     INSTALL_RECORD, PENDING_RECORD, RUNTIME_RECORD, UpdateError, atomic_json,
-    file_hash, install_conflicts, read_json, target_file,
+    file_hash, install_conflicts, read_json, target_file, prepare_environment,
 )
 
 LOG = logging.getLogger(__name__)
@@ -169,6 +169,8 @@ def start_application(work: Path, job: dict, *, previous: bool = False):
 def finish_update(work: Path, job: dict, *, health_timeout: float = 60) -> None:
     process = None
     try:
+        if "dependencies_changed" in job:
+            prepare_environment(work, job)
         apply_files(work, job)
         process = start_application(work, job)
         deadline = time.monotonic() + health_timeout
@@ -188,8 +190,18 @@ def finish_update(work: Path, job: dict, *, health_timeout: float = 60) -> None:
     except Exception as exc:
         LOG.exception("Installation failed; restoring previous files")
         if process is not None and process.poll() is None:
-            process.terminate()  # Only our new process; automatic hardware connections were disabled.
-            process.wait(timeout=15)
+            try:
+                process.terminate()  # Only our new process; hardware autoconnection was disabled.
+                try:
+                    process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=15)
+            except Exception as stop_error:
+                # Keep the journal for recovery: replacing files beneath a live
+                # process cannot safely be described as a completed rollback.
+                atomic_json(work / "result.json", {"status": "recovery_failed", "detail": str(stop_error)})
+                raise
         try:
             rollback(work, job)
         except Exception:

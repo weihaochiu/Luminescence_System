@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from core.i18n import Language, configure_i18n, set_language
+from core.i18n import Language, configure_i18n, set_language, tr
 from gui.manual_smu_settings import ManualSMUSettingsStore, MODE_KEY
 from gui.recipe_store import Recipe
 
@@ -46,21 +46,22 @@ class CanonicalPersistenceTests(unittest.TestCase):
         zh_loaded = Recipe.from_dict(en_loaded.to_dict())
         self.assertEqual(en_loaded.to_dict()["el_matrix"], zh_loaded.to_dict()["el_matrix"])
 
-    def test_missing_dark_iv_compliance_action_keeps_legacy_confirm_default(self) -> None:
-        self.assertEqual(
-            "confirm",
-            Recipe.from_dict({"dark_iv": {}}).dark_iv.compliance_action,
-        )
+    def test_missing_dark_iv_compliance_action_migrates_to_safe_abort_with_review(self) -> None:
+        recipe = Recipe.from_dict({"dark_iv": {}})
+        self.assertEqual("abort", recipe.dark_iv.compliance_action)
+        self.assertTrue(recipe.dark_iv.return_to_zero)
+        self.assertTrue(recipe.dark_iv.output_off_after)
+        self.assertIn(tr("recipe.migration_safe_stop"), recipe.import_review_items)
 
-    def test_legacy_chinese_compliance_actions_remain_compatible(self) -> None:
-        self.assertEqual(
-            "confirm",
-            Recipe.from_dict({"dark_iv": {"compliance_action": "確認後繼續"}}).dark_iv.compliance_action,
-        )
-        self.assertEqual(
-            "abort",
-            Recipe.from_dict({"dark_iv": {"compliance_action": "立即中止"}}).dark_iv.compliance_action,
-        )
+    def test_legacy_chinese_compliance_actions_migrate_to_fixed_safe_stop(self) -> None:
+        continued = Recipe.from_dict({"dark_iv": {"compliance_action": "確認後繼續"}})
+        self.assertEqual("abort", continued.dark_iv.compliance_action)
+        self.assertTrue(continued.dark_iv.return_to_zero)
+        self.assertTrue(continued.dark_iv.output_off_after)
+        self.assertIn(tr("recipe.migration_safe_stop"), continued.import_review_items)
+        aborted = Recipe.from_dict({"dark_iv": {"compliance_action": "立即中止"}})
+        self.assertEqual("abort", aborted.dark_iv.compliance_action)
+        self.assertNotIn(tr("recipe.migration_safe_stop"), aborted.import_review_items)
 
     def test_manual_smu_legacy_display_values_migrate(self) -> None:
         for legacy, expected in (("定電流密度", "CC"), ("定電壓", "CV"), ("constant_voltage", "CV")):

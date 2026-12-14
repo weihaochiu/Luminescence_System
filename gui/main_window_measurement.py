@@ -17,7 +17,7 @@ from .error_reporting import report_error
 from .camera_exposure import ExposureMode, constrained_exposure_range_us
 from .el_matrix_hardware import ELMatrixHardwareAdapter
 from .el_matrix_plan import ELMatrixPlan, format_duration, format_finish_time
-from .el_matrix_preflight import collect_preflight_errors
+from .el_matrix_preflight import collect_preflight_errors, collect_preflight_warnings
 from .el_matrix_runner import (
     DarkIVPointProgress,
     DarkIVScanCompleted,
@@ -39,7 +39,7 @@ from .pixel_csv_postprocessor import (
 )
 from .polarity_settings import PolarityMeasurementSettings
 from .recipe_store import Recipe
-from .recipe_roi import validate_channel_rois
+from .recipe_roi import validate_channel_rois, channel_roi_warnings
 from .recipe_roi_excitation import run_el_roi_selection
 from .numeric import format_voltage_number
 from .smu_control import SMUInterlockError, SMUOwnership
@@ -66,6 +66,9 @@ def _effective_capture_counts(self: Any, recipe: Recipe) -> dict[str, int]:
 def start_background_measurement(
     self: Any, run: Any, *, acquire_recipe_ownership: bool = True
 ) -> bool:
+    from .configuration_recovery import ensure_configuration_ready
+    if acquire_recipe_ownership and not ensure_configuration_ready(self):
+        return False
     if self._measurement_thread is not None:
         raise RuntimeError("Measurement is already running")
     if getattr(self, "_measurement_starting", False):
@@ -533,6 +536,36 @@ def _select_recipe_rois(self: Any, recipe: Recipe) -> dict | None:
 
 
 def begin_el_matrix_measurement(self: Any) -> None:
+    from .configuration_recovery import ensure_configuration_ready
+    if not ensure_configuration_ready(self):
+        return
+    if getattr(self, "_preflight_in_progress", False) or getattr(self, "_close_in_progress", False):
+        return
+    self._preflight_in_progress = True
+    try:
+        _begin_el_matrix_measurement(self)
+    finally:
+        self._preflight_in_progress = False
+
+
+def _wait_for_camera_preflight(self: Any) -> bool:
+    from .camera_preflight_wait import wait_for_camera_validation
+    emergency = getattr(self, "emergency_manager", None)
+    generation = emergency.generation if emergency is not None else None
+    def check_active():
+        if getattr(self, "_close_in_progress", False) or (emergency is not None and emergency.generation != generation):
+            raise SMUInterlockError(tr("measurement.aborted_emergency"))
+    try:
+        if wait_for_camera_validation(self.controller, check_active=check_active):
+            return True
+        detail = tr("camera.validation_wait_timeout")
+    except Exception as exc:
+        detail = str(exc)
+    report_error(self, "CAM-202", context={"operation": "camera_validation_wait", "actual": detail})
+    return False
+
+
+def _begin_el_matrix_measurement(self: Any) -> None:
     if getattr(self, "_measurement_starting", False) or getattr(self, "_measurement_thread", None) is not None:
         return
     if self.selected_recipe is not None:
@@ -575,10 +608,13 @@ def begin_el_matrix_measurement(self: Any) -> None:
         sample_ids=sample_ids,
         global_safety=self.smu_manager.control.safety.limits,
     )
+    warnings = collect_preflight_warnings(recipe,
+        max_recipe_time_s=self.max_recipe_time_s, max_output_time_s=self.max_output_time_s,
+        global_safety=self.smu_manager.control.safety.limits)
     answer = QMessageBox.question(
         self,
         tr("measurement.confirm_matrix"),
-        _measurement_summary(self, plan),
+        _measurement_summary(self, plan) + ("\n\n" + "\n".join(warnings) if warnings else ""),
         QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
         QMessageBox.StandardButton.Cancel,
     )
@@ -599,6 +635,8 @@ def begin_el_matrix_measurement(self: Any) -> None:
         return
     self._active_exposure_mode = ExposureMode.MANUAL
     self._set_exposure_mode_ui(ExposureMode.MANUAL)
+    if not _wait_for_camera_preflight(self):
+        return
     camera_snapshot = dict(self.controller.capture_metadata())
     exposure_us, gain = self.controller.current_exposure()
     camera_snapshot.update({
@@ -646,6 +684,7 @@ def begin_el_matrix_measurement(self: Any) -> None:
         camera_snapshot=camera_snapshot,
         current_camera=current_camera,
         output_root=output_root,
+        sample_ids=sample_ids,
         global_safety=self.smu_manager.control.safety.limits,
         light_metadata=(self.light_service.metadata_fields()["GSP4H"] if hasattr(self, "light_service") else None),
     )
@@ -661,6 +700,11 @@ def begin_el_matrix_measurement(self: Any) -> None:
         channel_rois = _select_recipe_rois(self, frozen_recipe)
         if channel_rois is None:
             return
+        roi_warnings = channel_roi_warnings(channel_rois)
+        if roi_warnings and QMessageBox.question(self, tr("errors.severity.warning"), "\n".join(roi_warnings),
+                QMessageBox.StandardButton.Ok | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel) != QMessageBox.StandardButton.Ok:
+            return
         camera_snapshot["ChannelROIs"] = channel_rois
         camera_snapshot["ROISelection"] = getattr(self, "_recipe_roi_preparation", {})
     # Rebuild the immutable snapshot so selected source geometry is covered by
@@ -672,6 +716,8 @@ def begin_el_matrix_measurement(self: Any) -> None:
         global_safety=self.smu_manager.control.safety.limits, output_directory=output_root,
     )
     # Recheck readiness after the interactive wait; selection can last minutes.
+    if not _wait_for_camera_preflight(self):
+        return
     current_camera = dict(self.controller.capture_metadata())
     current_camera.update({
         "exposure_range_us": self.camera_info.get("exposure_range_us"),
@@ -684,6 +730,7 @@ def begin_el_matrix_measurement(self: Any) -> None:
         relay_connected=self.relay_controller.connected,
         relay_settings=self.relay_settings_store.settings, camera_connected=self.controller.is_open,
         camera_snapshot=camera_snapshot, current_camera=current_camera, output_root=output_root,
+        sample_ids=sample_ids,
         global_safety=self.smu_manager.control.safety.limits,
         light_metadata=(self.light_service.metadata_fields()["GSP4H"] if hasattr(self, "light_service") else None),
     )
@@ -703,6 +750,13 @@ def begin_el_matrix_measurement(self: Any) -> None:
         PolarityMeasurementSettings.from_dict(polarity_snapshot),
         light_service=getattr(self, "light_service", None),
     )
+    prepared_polarities = snapshot_payload(snapshot).get("camera", {}).get("ROISelection", {}).get("polarity", {})
+    from .polarity_measurement import PolarityWiringSession
+    try:
+        hardware.wiring_session = PolarityWiringSession.from_prepared_results(prepared_polarities.values())
+    except (ValueError, TypeError, KeyError) as exc:
+        report_error(self, "MEAS-101", context={"operation": "prepared_polarity_validation", "actual": str(exc)})
+        return
     dialog = MeasurementProgressDialog(recipe.name, self)
     dialog.stop_requested.connect(self.stop_background_measurement)
     dialog.retry_pixel_csv_requested.connect(self.retry_pixel_csv_postprocess)
@@ -714,9 +768,6 @@ def begin_el_matrix_measurement(self: Any) -> None:
     elif recipe.dark_iv.enabled:
         self._dark_iv_progress_dialog = DarkIVChartDialog(self)
     dialog.show()
-    prepared_polarities = snapshot_payload(snapshot).get("camera", {}).get("ROISelection", {}).get("polarity", {})
-    from .polarity_measurement import PolarityWiringSession
-    hardware.wiring_session = PolarityWiringSession.from_prepared_results(prepared_polarities.values())
     def run(progress: Any, cancelled: Any) -> object:
         runner = ELMatrixRunner(
             recipe,

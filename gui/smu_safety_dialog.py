@@ -2,6 +2,10 @@ from __future__ import annotations
 
 """Application-wide SMU and measurement watchdog safety settings."""
 
+import logging
+import math
+from dataclasses import asdict
+
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout
 
@@ -9,26 +13,34 @@ from core.i18n import tr
 
 from .smu_control import SMUSafetyLimits, SMUSafetyService
 
+LOG = logging.getLogger(__name__)
+
 
 def load_global_safety(settings: QSettings) -> tuple[SMUSafetyLimits, float, float]:
     defaults = SMUSafetyLimits()
-    limits = SMUSafetyLimits(
-        minimum_voltage_v=float(settings.value("safety/minimum_voltage_v", defaults.minimum_voltage_v)),
-        maximum_voltage_v=float(settings.value("safety/maximum_voltage_v", defaults.maximum_voltage_v)),
-        minimum_current_a=float(settings.value("safety/minimum_current_a", defaults.minimum_current_a)),
-        maximum_current_a=float(settings.value("safety/maximum_current_a", defaults.maximum_current_a)),
-        maximum_power_w=float(settings.value("safety/maximum_power_w", defaults.maximum_power_w)),
-        maximum_voltage_compliance_v=float(settings.value(
-            "safety/maximum_voltage_compliance_v", defaults.maximum_voltage_compliance_v
-        )),
-        maximum_current_compliance_a=float(settings.value(
-            "safety/maximum_current_compliance_a", defaults.maximum_current_compliance_a
-        )),
-    )
+    ranges = {"minimum_voltage_v": (-210, 0), "maximum_voltage_v": (0.001, 210),
+              "minimum_current_a": (-10, 0), "maximum_current_a": (0.000001, 10),
+              "maximum_power_w": (0.000001, 1000),
+              "maximum_voltage_compliance_v": (0.001, 210),
+              "maximum_current_compliance_a": (0.000001, 10)}
+
+    def finite_setting(name: str, default: float, low: float, high: float) -> float:
+        try:
+            raw = settings.value(f"safety/{name}", default)
+            value = float(raw)
+            if isinstance(raw, bool) or not math.isfinite(value) or not low <= value <= high:
+                raise ValueError("outside supported safety range")
+            return value
+        except (TypeError, ValueError, OverflowError):
+            LOG.error("Invalid safety setting %s; using finite default %g", name, default)
+            return default
+
+    limits = SMUSafetyLimits(**{name: finite_setting(name, default, *ranges[name])
+                               for name, default in asdict(defaults).items()})
     return (
         limits,
-        float(settings.value("safety/max_recipe_time_s", 1800.0)),
-        float(settings.value("safety/max_output_time_s", 600.0)),
+        finite_setting("max_recipe_time_s", 1800.0, 0.1, 86400),
+        finite_setting("max_output_time_s", 600.0, 0.1, 86400),
     )
 
 

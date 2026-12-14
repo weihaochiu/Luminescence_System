@@ -329,7 +329,13 @@ def begin_recipe_ae(controller: Any, settings: dict[str, Any], state: dict[str, 
             sdk_call("Recipe AE setup", camera.put_Option, option, value)
         if int(sdk_call("Recipe AE setup", camera.get_Option, option)) != value:
             raise RuntimeError("Recipe AE policy/metering readback mismatch")
-    target, calibrated = controller.calibrated_sdk_target(settings["auto_target_percent"])
+    if fixed:
+        # Stored calibration identity is policy=1. Exposure-only policy=0 is
+        # a different control law and must not claim that calibration applies.
+        from .camera_auto_exposure_settings import default_sdk_target_guess
+        target, calibrated = default_sdk_target_guess(settings["auto_target_percent"]), False
+    else:
+        target, calibrated = controller.calibrated_sdk_target(settings["auto_target_percent"])
     if controller._write_sdk_auto_exposure_target_value(camera, target) != target:
         raise RuntimeError("Recipe AE target readback mismatch")
     # Avoid starting a first frame at an inherited 15 s exposure when this AE

@@ -3,9 +3,11 @@ from __future__ import annotations
 """Fail-closed application shutdown coordination and operator confirmation."""
 
 import logging
+from time import monotonic
 from typing import Any
 
 from PySide6.QtGui import QCloseEvent
+from PySide6.QtCore import QCoreApplication, QEventLoop
 from PySide6.QtWidgets import QMessageBox
 
 from core.i18n import tr
@@ -39,6 +41,13 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
     self.setEnabled(False)
     self._cancel_measurement_for_emergency()
     self.smu_monitor.stop()
+    if not _wait_for_measurement_stop(self):
+        control = getattr(self.smu_manager, "control", None)
+        if control is not None:
+            control.request_emergency_off()
+        self._cancel_close_after_safety_failure(event)
+        QMessageBox.warning(self, tr("errors.severity.warning"), tr("measurement.close_wait_timeout"))
+        return
 
     while not self.smu_manager.confirm_safe_for_close():
         if updating:
@@ -60,6 +69,13 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
                 QMessageBox.warning(self, tr("light.settings"), tr("light.close_unconfirmed"))
                 self._cancel_close_after_safety_failure(event)
                 return
+            relay_controller = getattr(self, "relay_controller", None)
+            relay_required = bool(relay_controller is not None and (
+                relay_controller.connected or relay_controller.last_raw_status is not None))
+            if relay_required and not self.relay_service.shutdown():
+                self._cancel_close_after_safety_failure(event)
+                QMessageBox.warning(self, tr("errors.severity.warning"), tr("errors.observed.shutdown_relay"))
+                return
             self.smu_manager.shutdown(force=True)
             self.controller.close_camera()
             event.accept()
@@ -72,9 +88,9 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
         QMessageBox.warning(self, tr("light.settings"), tr("light.close_unconfirmed"))
         self._cancel_close_after_safety_failure(event)
         return
-    relay_required = updating and (
-        self.relay_controller.connected or self.relay_controller.last_raw_status is not None
-    )
+    relay_controller = getattr(self, "relay_controller", None)
+    relay_required = bool(relay_controller is not None and (
+        relay_controller.connected or relay_controller.last_raw_status is not None))
     relay_ok = self.relay_service.shutdown()
     if relay_required and not relay_ok:
         self._cancel_close_after_safety_failure(event)
@@ -97,6 +113,30 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
                                 summary=tr("update.error.handoff"), detail=sanitize_text(exc)))
             return
     event.accept()
+
+
+def _wait_for_measurement_stop(self: Any, timeout_s: float = 30.0) -> bool:
+    """Drain queued cleanup without allowing a new operator action or teardown."""
+    if (getattr(self, "_measurement_starting", False)
+            or getattr(self, "_preflight_in_progress", False)):
+        LOG.warning("Close deferred while measurement preparation is active")
+        return False
+    deadline = monotonic() + timeout_s
+    while True:
+        thread = getattr(self, "_measurement_thread", None)
+        if thread is None:
+            return True
+        try:
+            if not thread.isRunning():
+                return True
+            if monotonic() >= deadline:
+                LOG.error("Close deferred: measurement worker did not stop within %.1f s", timeout_s)
+                return False
+            QCoreApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents, 10)
+            thread.wait(10)
+        except RuntimeError:
+            # deleteLater ran while processing the finished signal.
+            return True
 
 
 def _unsafe_smu_close_decision(self: Any) -> str:

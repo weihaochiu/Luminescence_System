@@ -74,16 +74,16 @@ SDK 失敗、取消、曝光／Gain 上限及全域安全 watchdog 均維持既�
 2. 各 Channel 完成 routing、polarity factor 套用及選配 Dark I–V。
 3. 套用該條件的電流密度／電壓並等待穩定。
 4. 關閉 AE，先保存仍在取像時的原設定，再停止取像並設定測光策略／目標及合法起始曝光／Gain；重新啟動取像後，設定及核對個別 AE 最小／最大範圍、ROI 與其餘設定，最後啟用單次 AE。AE 範圍設定需要已啟動的影像處理流程。
-5. 收到 SDK 收斂事件後，先關閉 AE 並讀回曝光時間／Gain；確認結果符合曝光上限與 Gain 限制。
+5. 收到 SDK 收斂事件後，先關閉 AE 並讀回曝光時間／Gain；確認結果符合曝光上限與 Gain 限制。再等待同一串流／ROI、相同曝光／Gain 的新影格，以 Effective DN 核對目標；容差為滿刻度 5 個百分點，並保存 DN、誤差與容差。超差明示 `SDK_CONVERGED_DN_MISMATCH` 備援，不宣稱收斂成功。
 6. AE 關閉後，停止取像以恢復策略、測光比例與亮度目標，再啟動取像以恢復並核對 AE 範圍。正式拍攝會重新套用並驗證收斂後的曝光／Gain。
-7. 鎖定收斂 Gain，以「AE 基準曝光時間 × 2^Stop」計算各級曝光，依清單順序、每級 Repeat 次拍攝；沿用既有軟體觸發、設定讀回、frame generation barrier 與影格驗證流程。
+7. 鎖定 Gain，以「AE 基準曝光時間 × 2^Stop」計算各級曝光。若需要缺少的匹配 Dark，先關閉輸出／所有光源／routing，等待輸出頁設定的 Dark 安定時間，預拍缺少的 Repeat；再恢復原通道、極性與輸出、重新安定，依清單順序、每級 Repeat 次拍攝；沿用既有軟體觸發、設定讀回、frame generation barrier 與影格驗證流程。
 8. 換下一個電流密度／電壓或 Channel 時重新執行一次 AE。Repeat 之間不重新尋找曝光。
-9. 全部 EL 完成後，若啟用 Dark，先確認 SMU 輸出、白光／GSP4H 光源及 routing 關閉，再依本次實際使用的唯一 Gain／曝光時間組合拍攝 Shared Dark，每組仍拍攝 Repeat 次。
+9. 每個新 AE profile 的 Dark 已在其正式影像前取得；後續相同 profile／Repeat 共用已保存的 Dark，僅補足新增 Repeat。取消／Emergency 後不啟動補拍。
 10. 完成既有 safe shutdown；Pixel CSV 仍只在安全關閉驗證通過後處理。
 
-自動模式必須在 EL 後拍 Dark，原因是曝光與 Gain 要到每個實際發光條件的 AE 收斂後才確定。不得使用隱藏的手動矩陣中的曝光值代替，或在黑暗條件下執行 AE 決定 EL 曝光。
+自動模式的曝光與 Gain 要到每個發光條件的 AE 解出後才確定，因此先執行 AE、暫停激發取得 Dark，再恢復條件拍正式影像。不得使用隱藏的手動矩陣中的曝光值代替，或在黑暗條件下執行 AE 決定 EL 曝光。
 
-Shared Dark 依 Gain／曝光時間去重，沿用既有 Repeat／解析度／影像尺寸配對供 Pixel CSV 使用；不匹配的 Dark 不得混用。取消或中途失敗可能尚未取得匹配 Dark，已完成的原始影像保留，但不宣稱該批次已完成暗校正。
+Shared Dark 依 Gain／曝光時間去重，沿用既有 Repeat／解析度／影像尺寸配對供 Pixel CSV 使用；不匹配的 Dark 不得混用。已完成正式影像有預拍 Dark 可配對；取消或失敗仍不宣稱整批完成，後處理須另經安全關閉確認。沒有做前後 bracket 或 master dark，長時間溫度漂移仍需依實驗評估。
 
 ## 4. 失敗處理與限制
 
@@ -193,7 +193,7 @@ Recipe schema 更新為 **13**。新設定存於既有 `el_matrix`：
 - `auto_exposure_stops` 預設 `[0.0]`，v12 與更早 Recipe 缺少此欄位時只拍原本 AE 基準，不增加張數。
 - 舊 Recipe 缺少新欄位時，預設為手動曝光，保留原本矩陣，不自動改成 AE。
 - 手動／自動設定隨儲存、重開、複製、匯入、匯出與 immutable Measurement Snapshot 保存；新版本 Recipe 不應由舊版程式開啟。
-- 每張正式影像繼續保存實際曝光、Gain 與設定／影格讀回；另加入 `RecipeExposureMode`、`RecipeAEGainMode`、`RecipeAEConverged`，以及 AE 目標、策略、Gain 上下限、曝光上限、ROI 與校正套用資訊。後拍 Dark 同樣保留對應的 AE 診斷資料；其中收斂狀態指其來源 EL 條件，Dark 本身不執行 AE。
+- 每張正式影像繼續保存實際曝光、Gain 與設定／影格讀回；另加入 `RecipeExposureMode`、`RecipeAEGainMode`、`RecipeAEConverged`，以及 AE 目標、策略、Gain 上下限、曝光上限、ROI 與校正套用資訊。Dark 本身以 manual 記錄且不宣稱 AE 收斂；來源模式／通道的全部 AE 診斷位於 `dark_profile_sources.csv`，各 Dark 以 `DarkProfileProvenancePath` 連結。
 
 ## 6. 驗收重點與程式位置
 
@@ -235,7 +235,7 @@ Recipe 編輯器右側新增「時間預估」，直接使用 `ELMatrixPlan`，�
 - 手動模式：EL 張數為 `N × Gain 數 × Exposure 數 × R`，Shared Dark 只按完整 Gain × Exposure × Repeat 矩陣拍一次；純曝光時間按所有實際指定曝光時間相加，不使用自動曝光設定。
 - 自動模式：設 `S = Stop 數`，EL 張數為 `N × S × R`，Dark 暫按最多 `N × S × R` 張；每個條件執行一次 AE，AE 預算為 `N × AE 收斂逾時`，不乘以 Stop 數、Gain 數、手動曝光段數或 Repeat。各 Stop 先按受限 AE 基準上限乘以 `2^Stop` 估算。
 - 自動 Gain／指定 Gain 都是一個條件執行一次 AE，不額外增加 Gain 矩陣。
-- 兩種模式均包含穩定等待、極性、Dark IV、routing、Dark setup 與預估拍攝／存檔開銷。
+- 兩種模式均包含穩定等待、極性、Dark IV、routing、Dark setup 與預估拍攝／存檔開銷；AE 上界另包含每個新 profile 的 Dark 安定等待與激發恢復等待，重用時扣除不需要的切換預算。
 - 開始量測確認視窗顯示相同估算；自動模式另說明 AE 收斂預算。Pixel CSV 時間不混入硬體預估，於安全關閉後另按實際檔案處理速度估算。
 
 ### 執行中修正
@@ -258,9 +258,17 @@ Recipe 編輯器右側新增「時間預估」，直接使用 `ELMatrixPlan`，�
 - 「曝光時間上限」適用於基準與所有正式拍攝，並須符合相機範圍。系統先縮小 SDK AE 基準範圍：下限為 `ceil(相機最短曝光 / min(1, 最小 Stop 倍率))`，上限為 `floor(拍攝曝光上限 / max(1, 最大 Stop 倍率))`。例如最短 30 µs、上限 15000 ms、Stop 清單 `-2, 0, 2`，AE 基準可用範圍為 120～3750000 µs。
 - 所有曝光按相機整數微秒精度四捨五入。空白、重複、非有限值、範圍外或無法容納完整清單的設定禁止啟動；收斂後若不同 Stop 變成相同微秒曝光，亦中止並安全關閉，不刪除該級、不截斷到相同曝光。
 - Dark 依最終 Gain／曝光時間去重，包含不同 Stop 或不同條件間的相同組合；各 Repeat 保持既有配對。
-- EL metadata 新增 `RecipeAEBaselineExposureUs` 與 `RecipeAEStop`，並保存實際曝光。SDK 診斷另記錄受限基準範圍 `RecipeAEMinExposureMs`／`RecipeAEMaxExposureMs` 及總拍攝上限 `RecipeAEExposureCeilingMs`。Shared Dark 的 AE 診斷來自使用該組 Gain／曝光的來源 EL 條件，Dark 自身不執行 AE。
+- EL metadata 新增 `RecipeAEBaselineExposureUs` 與 `RecipeAEStop`，並保存實際曝光。SDK 診斷另記錄受限基準範圍 `RecipeAEMinExposureMs`／`RecipeAEMaxExposureMs` 及總拍攝上限 `RecipeAEExposureCeilingMs`。Shared Dark 不繼承單一來源的 AE 狀態；所有來源的 AE 診斷由 `dark_profile_sources.csv` 以 Gain／ExposureMs 分組記錄。
 - Recipe 預覽、確認視窗、磁碟需求與 runtime ETA 皆使用 Stop 數及各級曝光之和；收斂後立即以整組實際 Stop 曝光取代上限，Dark 亦立即去重。
 
 Stop 回歸測試：`tests/test_recipe_ae_stops.py`，涵蓋小數與順序、0 可省略、界限／微秒精度、v12 預設與 v13 保存、動態預估、SDK 範圍、實際 runner 序列／metadata／Dark 配對、部分收斂 ETA 與安全失敗。
 
 介面驗證截圖（Qt offscreen 實際表單，非實機拍攝）：`local/recipe_stops_current_density.png`、`local/recipe_stops_voltage.png`。截圖使用 `-2, -1, 0, 0.5, 2`、Repeat 2，確認電流／電壓矩陣仍可編輯，且右側執行順序及時間預估包含各 Stop。
+
+## 2026-12-14 收斂與資料完整性補充
+
+SDK CONV 事件後必須以新有效影格確認相同曝光／Gain、stream／ROI，ROI Effective DN 與 target 差距不超過滿刻度 5 percentage points（應用層驗證容差，非 SDK 規格）。保存 `RecipeAEConvergedMeanEffectiveDN`、`RecipeAETargetDN`、`RecipeAEConvergenceDNError`、`RecipeAEConvergenceToleranceDN` 與影格序號／時間。DN 不符時不標收斂，以 `SDK_CONVERGED_DN_MISMATCH` 進入既有合格候選備援。
+
+`RecipeAERawDNDeclined` 僅表示不同設定下的未正規化影格 DN 下降，不代表光源或樣品衰退。EL／PL 共用 `resolve_capture_profiles` 驗證有限整數曝光／Gain、固定 Gain、SDK Gain 上限與 Stop 可行性。
+
+Pixel CSV 表頭為 `ContainerDN`、`DarkCorrectedContainerDN`、`ContainerDN_per_ms`，正規化分母為 metadata 的曝光毫秒；不把 uint16 container 值宣稱為 Effective DN。Dark 曝光／Gain 與像素格式不符則阻擋校正，未實作無校準的 gain／exposure 線性換算或 master dark。正式 bridge 保存逐影格資料或觸發前 getter readback 的來源；舊 adapter 缺少曝光 metadata 時 runner 仍可使用 requested exposure，因此 `ActualExposureMs` 名稱本身不保證逐影格實測，詳見 [輸出審查限制](MUSE_OUTPUT_REVIEW.md)。

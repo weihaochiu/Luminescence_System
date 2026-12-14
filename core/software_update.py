@@ -168,6 +168,7 @@ def extract_package(archive: Path, destination: Path, offer: UpdateOffer) -> dic
             raise UpdateError("invalid_package", "Expanded archive too large")
         prefix = f"Luminescence_System-{offer.sha}"
         seen: set[str] = set()
+        written = 0
         for entry in entries:
             relative = safe_relative(entry.filename)
             if relative.parts[0] != prefix:
@@ -185,7 +186,13 @@ def extract_package(archive: Path, destination: Path, offer: UpdateOffer) -> dic
             target = target_file(destination, name)
             target.parent.mkdir(parents=True, exist_ok=True)
             with source.open(entry) as incoming, target.open("wb") as output:
-                shutil.copyfileobj(incoming, output)
+                file_written = 0
+                while chunk := incoming.read(1024 * 1024):
+                    written += len(chunk)
+                    file_written += len(chunk)
+                    if written > MAX_EXPANDED or file_written > entry.file_size:
+                        raise UpdateError("invalid_package", "Expanded archive exceeds streamed size limit")
+                    output.write(chunk)
             hashes[name] = file_hash(target)
     if not REQUIRED_FILES <= hashes.keys():
         raise UpdateError("invalid_package", "Missing application files")
@@ -261,10 +268,31 @@ def prepare_update(root: Path, data: Path, offer: UpdateOffer,
     if shutil.disk_usage(root).free < required * 2 + 128 * 1024 * 1024:
         raise UpdateError("disk_space")
     old_python = Path(sys.executable).resolve()
+    dependencies_changed = file_hash(root / "requirements.txt") != files["requirements.txt"]
+    # Dependency installation executes package code. Defer it until the operator
+    # authorizes restart and the original GUI has safely stopped.
     python = old_python
-    if file_hash(root / "requirements.txt") != files["requirements.txt"]:
-        progress("dependencies", -1)
-        environment = data.resolve() / "updates" / "environments" / work.name
+    helper = work / "helper/core"
+    helper.mkdir(parents=True)
+    (helper / "__init__.py").write_text("", "utf-8")
+    for name in ("software_update.py", "release_info.py", "update_runner.py"):
+        shutil.copy2(Path(__file__).parent / name, helper / name)
+    job = {"root": str(root), "data": str(data.resolve()), "sha": offer.sha,
+           "version": offer.version, "files": files, "python": str(python),
+           "old_python": str(old_python), "parent_pid": os.getpid(), "token": uuid.uuid4().hex,
+           "dependencies_changed": dependencies_changed}
+    atomic_json(work / "job.json", job)
+    return work / "job.json"
+
+
+def prepare_environment(work: Path, job: dict) -> None:
+    """Install and verify dependencies only after the restart handoff."""
+    old_python = Path(job["old_python"])
+    python = old_python
+    if file_hash(work / "package/requirements.txt") != job["files"]["requirements.txt"]:
+        raise UpdateError("invalid_package", "Prepared requirements changed before restart")
+    if job.get("dependencies_changed", False):
+        environment = Path(job["data"]).resolve() / "updates" / "environments" / work.name
         result = subprocess.run([str(old_python), "-m", "venv", str(environment)],
                                 capture_output=True, timeout=180, creationflags=_hidden_flags())
         (work / "environment.log").write_bytes(result.stdout + result.stderr)
@@ -278,23 +306,14 @@ def prepare_update(root: Path, data: Path, offer: UpdateOffer,
             log.write(result.stdout + result.stderr)
         if result.returncode:
             raise UpdateError("dependencies", str(work / "environment.log"))
-    progress("verify", -1)
     # Import checks take place in a separate interpreter and never create a GUI or open hardware.
     result = subprocess.run([str(python), "-c",
                              "import PySide6.QtWidgets, numpy, PIL, tifffile, cv2, pyvisa, usb, hid"],
                             capture_output=True, timeout=60, creationflags=_hidden_flags())
     if result.returncode:
         raise UpdateError("dependencies", result.stderr.decode("utf-8", "replace")[-2000:])
-    helper = work / "helper/core"
-    helper.mkdir(parents=True)
-    (helper / "__init__.py").write_text("", "utf-8")
-    for name in ("software_update.py", "release_info.py", "update_runner.py"):
-        shutil.copy2(Path(__file__).parent / name, helper / name)
-    job = {"root": str(root), "data": str(data.resolve()), "sha": offer.sha,
-           "version": offer.version, "files": files, "python": str(python),
-           "old_python": str(old_python), "parent_pid": os.getpid(), "token": uuid.uuid4().hex}
+    job["python"] = str(python)
     atomic_json(work / "job.json", job)
-    return work / "job.json"
 
 
 def _hidden_flags() -> int:

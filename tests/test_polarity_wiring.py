@@ -151,7 +151,7 @@ class WiringControlTests(unittest.TestCase):
             self.assertTrue(self.manual())
             self.h.wait_until(lambda: not self.control.is_busy)
             saved = self.control.last_manual_polarity_snapshot
-            self.assertEqual("MEASUREMENT", saved["manual_wiring_scope"])
+            self.assertEqual("CHANNEL", saved["manual_wiring_scope"])
             self.assertFalse(saved["manual_wiring_reused"])
             self.control.request_manual_off()
             self.h.wait_for_abort()

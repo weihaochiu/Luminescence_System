@@ -16,7 +16,8 @@ from .camera_exposure import (
     OFFICIAL_EXPOSURE_MIN_US,
 )
 from .numeric import decimal_from_number, normalize_json_numbers, quantize_number
-from .recipe_pl import PLRecipe, PLAutoExposureRecipe
+from .recipe_pl import PLRecipe, PLAutoExposureRecipe, finite_number
+from .settings_validation import model_errors
 from uuid import uuid4
 
 
@@ -103,6 +104,7 @@ class ELMatrixRecipe:
     current_compliance_ma: float = 20.0
     stabilization_ms: int = 0
     dark_frame_enabled: bool = True
+    shared_dark_stabilization_s: float = 1.0
     capture_timeout_s: float = 20.0
     estimated_capture_overhead_s: float = 0.15
     estimated_polarity_duration_s: float = 8.0
@@ -132,7 +134,7 @@ class DarkIVRecipe:
     inter_scan_delay_s: float = 1.0
     return_to_zero: bool = True
     output_off_after: bool = True
-    compliance_action: str = "confirm"
+    compliance_action: str = "abort"
 
 
 @dataclass
@@ -405,7 +407,7 @@ class Recipe:
                     high=f"{OFFICIAL_EXPOSURE_MAX_US / 1000:g}",
                 )
             )
-        if matrix.exposure_mode == "manual" and (not matrix.gains_percent or any(int(value) < 0 for value in matrix.gains_percent)):
+        if matrix.exposure_mode == "manual" and (not matrix.gains_percent or any(not 1 <= value <= 65535 for value in matrix.gains_percent)):
             errors.append(tr("recipe.validation.gain_values"))
         if matrix.repeat < 1:
             errors.append(tr("recipe.validation.repeat"))
@@ -470,13 +472,46 @@ class Recipe:
     ) -> list[str]:
         """Validate formal Recipe data against application-wide safety limits."""
 
-        errors: list[str] = []
+        # Inactive electrical/AE values are retained by the editor but cannot
+        # influence the selected execution mode. Validate its active inputs.
+        if not isinstance(self.el_matrix, ELMatrixRecipe):
+            return model_errors(self, path="recipe")
+        checked = deepcopy(self)
+        defaults = ELMatrixRecipe()
+        matrix = self.el_matrix
+        inactive = ["voltage_v", "current_compliance_ma"] if matrix.output_mode == "current_density" else [
+            "current_density_ma_cm2", "voltage_compliance_v"] if matrix.output_mode == "voltage" else []
+        if matrix.exposure_mode == "manual":
+            inactive += [item.name for item in fields(ELMatrixRecipe) if item.name.startswith("auto_")]
+        elif matrix.exposure_mode == "auto":
+            inactive += ["gains_percent", "exposures_ms"]
+        for name in inactive:
+            setattr(checked.el_matrix, name, getattr(defaults, name))
+        errors = model_errors(checked, path="recipe")
+        if errors:
+            if matrix.enabled and matrix.exposure_mode == "auto":
+                from .recipe_ae_stops import baseline_range_us, bracket_exposures_us
+                try:
+                    _minimum, maximum = baseline_range_us(matrix.auto_exposure_stops, matrix.auto_max_exposure_ms)
+                    bracket_exposures_us(maximum, matrix.auto_exposure_stops)
+                except (TypeError, ValueError, OverflowError):
+                    errors.append(tr("recipe.validation.auto_stops"))
+            for name, key in (("voltage_v", "voltage_values"), ("current_density_ma_cm2", "current_density_values"),
+                              ("exposures_ms", "exposure_values"), ("gains_percent", "gain_values")):
+                values = getattr(checked.el_matrix, name)
+                if (not isinstance(values, list) or any(not finite_number(value) for value in values)):
+                    errors.append(tr(f"recipe.validation.{key}"))
+            return errors
         if not self.name.strip():
             errors.append(tr("recipe.validation.name_required"))
         if self.measurement_type != "el_sequence":
             errors.append(tr("recipe.validation.measurement_type"))
         if self.geometry.active_area_cm2 <= 0:
             errors.append(tr("recipe.validation.active_area"))
+        if self.geometry.forward_polarity not in {"positive", "negative"}:
+            errors.append(tr("settings.validation.field", field="geometry.forward_polarity"))
+        if self.state not in {"draft", "active", "disabled"}:
+            errors.append(tr("settings.validation.field", field="state"))
         expected_channels = [f"CH{index}" for index in range(1, 5)]
         if [channel.channel for channel in self.channels] != expected_channels:
             errors.append(tr("recipe.validation.channels_fixed"))
@@ -488,6 +523,20 @@ class Recipe:
                 errors.append(tr("recipe.validation.channel_area", channel=channel.channel))
 
         matrix = self.el_matrix
+        for name in ("estimated_capture_overhead_s", "estimated_polarity_duration_s",
+                     "estimated_routing_transition_s", "estimated_shared_dark_overhead_s"):
+            if not 0 <= getattr(matrix, name) <= 86400:
+                errors.append(tr("settings.validation.field", field=f"el_matrix.{name}"))
+        if not 0 <= matrix.shared_dark_stabilization_s <= 3600:
+            errors.append(tr("settings.validation.field", field="el_matrix.shared_dark_stabilization_s"))
+        active_axes = ["voltage_v" if matrix.output_mode == "voltage" else "current_density_ma_cm2"]
+        active_axes += ["gains_percent", "exposures_ms"] if matrix.exposure_mode == "manual" else ["auto_exposure_stops"]
+        for name in active_axes:
+            values = getattr(matrix, name)
+            if len(values) != len(set(values)) or len(values) > 10000:
+                errors.append(tr("settings.validation.field", field=f"el_matrix.{name}"))
+        if not 1 <= matrix.repeat <= 999:
+            errors.append(tr("recipe.validation.repeat"))
         if type(matrix.enabled) is not bool:
             errors.append(tr("recipe.pl.validation.enabled"))
         if matrix.enabled or self.pl.enabled:
@@ -511,6 +560,14 @@ class Recipe:
             getattr(global_safety, "maximum_current_compliance_a", 0.050)
         ) * 1000.0
         if self.dark_iv.enabled:
+            if (self.dark_iv.step_v > 0 and
+                    abs(self.dark_iv.stop_v - self.dark_iv.start_v) / self.dark_iv.step_v + 1 > 100000):
+                errors.append(tr("settings.validation.field", field="dark_iv.point_count (maximum 100000)"))
+            if not 1 <= self.dark_iv.repeat_count <= 999:
+                errors.append(tr("recipe.validation.dark_iv_timing"))
+            if (self.dark_iv.return_to_zero is not True or self.dark_iv.output_off_after is not True
+                    or self.dark_iv.compliance_action != "abort"):
+                errors.append(tr("recipe.validation.safe_stop_required"))
             if self.dark_iv.step_v <= 0 or self.dark_iv.start_v == self.dark_iv.stop_v:
                 errors.append(tr("recipe.validation.dark_iv_range"))
             if max(abs(self.dark_iv.start_v), abs(self.dark_iv.stop_v)) > maximum_voltage_v:
@@ -589,6 +646,8 @@ class Recipe:
     def from_dict(cls, data: dict[str, Any]) -> "Recipe":
         if not isinstance(data, dict):
             raise ValueError("Recipe must be a JSON object")
+        if errors := model_errors(data, raw=True, model_type=cls, path="recipe"):
+            raise ValueError("; ".join(errors))
         if "safety" in data or "smu" in data:
             LOG.warning(
                 "Legacy Recipe safety/SMU values were detected and ignored; they did "
@@ -776,6 +835,12 @@ class Recipe:
             str(dark_iv_data.get("compliance_action", "confirm")),
             str(dark_iv_data.get("compliance_action", "confirm")),
         )
+        review_items = list(data.get("import_review_items", []))
+        if (dark_iv_data.get("return_to_zero", True) is not True
+                or dark_iv_data.get("output_off_after", True) is not True
+                or dark_iv_data.get("compliance_action") != "abort"):
+            review_items.append(tr("recipe.migration_safe_stop"))
+        dark_iv_data.update(return_to_zero=True, output_off_after=True, compliance_action="abort")
         raw_state = str(data.get("state", "draft"))
         canonical_state = legacy_states.get(raw_state, raw_state)
         return cls(
@@ -798,20 +863,27 @@ class Recipe:
             polarity=_dataclass_from_dict(PolarityRecipe, data.get("polarity")),
             dark_iv=_dataclass_from_dict(DarkIVRecipe, dark_iv_data),
             output=_dataclass_from_dict(OutputRecipe, output_data),
-            import_review_items=[str(item) for item in data.get("import_review_items", [])]
-            if isinstance(data.get("import_review_items", []), list) else [],
+            import_review_items=review_items,
         )
 
 
 class RecipeStore:
     """JSON-backed Recipe repository stored in the user's application-data folder."""
 
-    schema_version = 15
+    schema_version = 16
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, recover: bool = False) -> None:
         self.path = path
         self.recipes: list[Recipe] = []
-        self.load()
+        self.load_error = ""
+        try:
+            self.load()
+        except Exception as exc:
+            if not recover:
+                raise
+            self.recipes = []
+            self.load_error = str(exc)
+            LOG.exception("Recipe recovery; original file retained: %s", self.path)
 
     def load(self) -> None:
         self.recipes = []
@@ -822,19 +894,22 @@ class RecipeStore:
             if not isinstance(payload, dict):
                 raise ValueError("Recipe repository root must be a JSON object")
             schema = payload.get("schema_version", 1)
-            if not isinstance(schema, int) or isinstance(schema, bool):
+            if not isinstance(schema, int) or isinstance(schema, bool) or schema < 1:
                 raise ValueError("schema_version must be an integer")
             if schema > self.schema_version:
                 raise ValueError(
                     f"Recipe schema {schema} is newer than supported schema {self.schema_version}"
                 )
-            raw_recipes = payload.get("recipes", [])
+            raw_recipes = payload.get("recipes")
             if not isinstance(raw_recipes, list):
                 raise ValueError("recipes must be a JSON array")
             for item in raw_recipes:
                 if not isinstance(item, dict):
                     raise ValueError("Every Recipe entry must be a JSON object")
             self.recipes = [Recipe.from_dict(item) for item in raw_recipes]
+            ids = [recipe.recipe_id for recipe in self.recipes]
+            if len(ids) != len(set(ids)):
+                raise ValueError("Duplicate recipe_id values")
         except Exception as exc:
             raise RuntimeError(f"無法讀取 Recipe 檔案：{exc}") from exc
 
@@ -859,7 +934,7 @@ class RecipeStore:
         unknown = sorted(set(data) - allowed)
         if unknown:
             raise ValueError("Recipe 含有不支援欄位：" + ", ".join(unknown))
-        if schema == self.schema_version:
+        if schema >= 15:
             deprecated_sections = sorted(
                 {"camera", "el_sweep", "dark_frames", "smu", "safety"} & set(data)
             )
@@ -906,16 +981,18 @@ class RecipeStore:
                             f"Recipe.channels[{index}] 含有不支援欄位：" + ", ".join(extra)
                         )
         important = {
-            "name", "channels", "el_matrix", "polarity", "dark_iv", "output",
+            "name", "geometry", "channels", "el_matrix", "polarity", "dark_iv", "output",
         }
-        review = [tr("recipe.migration_missing_field", key=key) for key in sorted(important - set(data))]
+        review = [tr("recipe.migration_missing_section", field=key) for key in sorted(important - set(data))]
         recipe = Recipe.from_dict(data)
         recipe.recipe_id = str(uuid4())
         recipe.version = 1
         recipe.state = "draft"
         recipe.created_at = _now()
         recipe.modified_at = recipe.created_at
-        recipe.import_review_items = review
+        recipe.import_review_items.extend(review)
+        if errors := recipe.validate():
+            raise ValueError("; ".join(errors))
         self.upsert(recipe)
         return recipe
 
@@ -936,6 +1013,7 @@ class RecipeStore:
             temporary.replace(self.path)
         finally:
             temporary.unlink(missing_ok=True)
+        self.load_error = ""
 
     def available(self) -> list[Recipe]:
         return sorted(

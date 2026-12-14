@@ -31,7 +31,7 @@ class LogArchiveTests(unittest.TestCase):
         self.logs.mkdir()
         self.destination = self.root / "日誌.zip"
 
-    def test_archive_contains_current_rotated_and_nested_temperature_logs(self) -> None:
+    def test_archive_contains_only_current_and_rotated_logs(self) -> None:
         expected = {
             "luminescence_system.log": "目前日誌\n",
             "luminescence_system.log.1": "previous log\n",
@@ -43,12 +43,13 @@ class LogArchiveTests(unittest.TestCase):
             path.parent.mkdir(exist_ok=True)
             path.write_text(content, encoding="utf-8")
         original_bytes = {name: (self.logs / name).read_bytes() for name in expected}
-        self.assertEqual(4, create_log_zip(self.logs, self.destination))
+        self.assertEqual(2, create_log_zip(self.logs, self.destination))
         with zipfile.ZipFile(self.destination) as archive:
             self.assertIsNone(archive.testzip())
-            self.assertEqual({"logs/" + name for name in expected}, set(archive.namelist()))
+            self.assertEqual({"logs/" + name for name in expected if ".log" in name}, set(archive.namelist()))
             for name, content in original_bytes.items():
-                self.assertEqual(content, archive.read("logs/" + name))
+                if ".log" in name:
+                    self.assertEqual(content, archive.read("logs/" + name))
         for name, content in expected.items():
             self.assertEqual(content, (self.logs / name).read_text(encoding="utf-8"))
 

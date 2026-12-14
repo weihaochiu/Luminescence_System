@@ -99,15 +99,20 @@ class InstrumentStateManager(QObject):
         self._output_confirmed_off = control.output_confirmed_off
         self._last_state = SMUUIState.disconnected()
 
-        control.ownership_changed.connect(self.update_ownership)
-        control.operation_state_changed.connect(self.update_operation_state)
-        control.output_changed.connect(self.update_output)
-        control.output_state_changed.connect(self.update_output_state)
-        control.output_confirmation_changed.connect(self.update_output_confirmation)
+        control.ownership_changed.connect(self._refresh_control)
+        control.operation_state_changed.connect(self._refresh_control)
+        control.output_changed.connect(self._refresh_control)
+        control.output_state_changed.connect(self._refresh_control)
+        control.output_confirmation_changed.connect(self._refresh_control)
         i18n.language_changed.connect(self._on_language_changed)
 
     def _on_language_changed(self, _language: str = "") -> None:
         self._publish(force=True)
+
+    def _refresh_control(self, *_ignored) -> None:
+        (self._ownership, self._operation, self._output_enabled,
+         self._output_state, self._output_confirmed_off) = self._control.presentation_snapshot()
+        self._publish()
 
     @property
     def current(self) -> SMUUIState:

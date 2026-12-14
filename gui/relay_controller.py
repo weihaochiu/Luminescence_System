@@ -340,6 +340,14 @@ class RelayService:
         self._operation_lock = RLock()
         self._white_light_inhibitors: set[str] = set()
         self._routing_fault_handler: Callable[[str], None] | None = None
+        self._configuration_guard: Callable[[], None] | None = None
+
+    def set_configuration_guard(self, guard: Callable[[], None]) -> None:
+        self._configuration_guard = guard
+
+    def _require_reviewed_settings(self) -> None:
+        if getattr(self.settings_store, "load_error", ""):
+            raise RelayError(tr("settings.recovery_required"))
 
     def set_routing_fault_handler(self, handler: Callable[[str], None] | None) -> None:
         """Register the system-level SMU interlock without duplicating controllers."""
@@ -356,12 +364,16 @@ class RelayService:
             raise RelayError(tr("relay.unknown_smu_channel", channel=channel_id)) from exc
 
     def refresh_connection(self, settings: RelaySettings | None = None) -> str:
-        selected = settings or self.settings_store.settings
-        self.controller.vid, self.controller.pid, self.controller.product = selected.vid, selected.pid, selected.product
-        return self.controller.refresh_connection()
+        with self._operation_lock:
+            if self._configuration_guard is not None:
+                self._configuration_guard()
+            selected = settings or self.settings_store.settings
+            self.controller.vid, self.controller.pid, self.controller.product = selected.vid, selected.pid, selected.product
+            return self.controller.refresh_connection()
 
     def refresh_hardware_state(self) -> int:
-        return self.controller.refresh_hardware_state()
+        with self._operation_lock:
+            return self.controller.refresh_hardware_state()
 
     def _record(self, operation: str, target: str, previous: str, requested: str, result: str, source: str) -> None:
         entry = RelayLogEntry(datetime.now(timezone.utc).isoformat(), operation, target, previous, requested, result, source)
@@ -370,6 +382,7 @@ class RelayService:
 
     def channel_on(self, channel: int, source: str = "manual_channel") -> None:
         with self._operation_lock:
+            self._require_reviewed_settings()
             white = self.settings_store.settings.group("white_light")
             protected = {1, 2} | (set(white.members) if white is not None else set())
             if self._white_light_inhibitors and channel in protected:
@@ -397,6 +410,7 @@ class RelayService:
             self._group_on_unlocked(group_id, source, group)
 
     def _group_on_unlocked(self, group_id: str, source: str, group: RelayGroup | None) -> None:
+        self._require_reviewed_settings()
         selected = group or self._enabled_group(group_id)
         white = self.settings_store.settings.group("white_light")
         protected = {1, 2} | (set(white.members) if white is not None else set())
@@ -517,6 +531,7 @@ class RelayService:
         check_cancel()
         with self._operation_lock:
             check_cancel()
+            self._require_reviewed_settings()
             target_relay = self.physical_relay_for_smu_channel(channel_id)
             mapping = self.smu_output_mapping()
             before_mask = self.controller.refresh_hardware_state()
@@ -722,8 +737,10 @@ class RelayService:
         except Exception:
             white_verified = False
             LOG.exception("White Light OFF failed during RelayService shutdown")
-        self.controller.disconnect()
-        return white_verified and routing_verified
+        verified = white_verified and routing_verified
+        if verified:
+            self.controller.disconnect()
+        return verified
 
     def _enabled_group(self, group_id: str) -> RelayGroup:
         group = self.settings_store.settings.group(group_id)

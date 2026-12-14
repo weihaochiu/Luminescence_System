@@ -149,10 +149,18 @@ class RecipeAEROILifecycleTests(unittest.TestCase):
 
     def test_convergence_succeeds_when_pipeline_uses_reapplied_roi(self):
         def native_result(_bridge):
+            import numpy as np
+            from PySide6.QtGui import QImage
             event = (nncam.NNCAM_EVENT_AUTOEXPO_CONV if self.camera.ae_aux_rect == ROI
                      else nncam.NNCAM_EVENT_AUTOEXPO_CONVFAIL)
             self.camera.exposure_us, self.camera.gain = 500000, 200
             self.controller._handle_sdk_event(event)
+            self.controller._sensor_bit_depth, self.controller._raw_value_alignment = 12, "right"
+            self.controller._frame_sequence = 1
+            self.controller._scientific_frame_validated = True
+            self.controller._frame_capture_metadata[1] = {"FrameExposureGainMetadataValid": True,
+                "FrameExposureUs": 500000, "FrameGainPercent": 200, "FrameTimestampUs": 1000}
+            self.controller.scientific_frame_ready.emit(np.full((3, 4), 2048, np.uint16), QImage(), 1)
 
         result, errors = self.bridge_run(native_result)
         self.assertEqual([], errors)

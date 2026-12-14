@@ -122,7 +122,9 @@ class PolarityFileLoggingTests(unittest.TestCase):
                     self.assertEqual(direction, manual["forward_voltage_direction"])
                     self.assertEqual(direction, manual["forward_current_direction"])
                     self.assertEqual(key, manual["manual_wiring"])
-                    self.assertEqual({"structure": structure, "red_contact": red, "black_contact": black}, manual["wiring"])
+                    self.assertEqual({"structure": structure, "red_contact": red, "black_contact": black},
+                                     {field: manual["wiring"][field] for field in ("structure", "red_contact", "black_contact")})
+                    self.assertEqual(manual["wiring"], manual["manual_wiring_details"])
                     self.assertEqual(automatic["Voc"], manual["Voc"])
                     self.assertEqual(automatic["Jsc"], manual["Jsc"])
                     self.assertEqual(automatic["failure_reason"], manual["failure_reason"])
@@ -141,8 +143,9 @@ class PolarityFileLoggingTests(unittest.TestCase):
             else:
                 self.run_flow(workflow)
             records = self.records()[before:]
-            self.assertEqual(1, len(records))
+            self.assertEqual(2, len(records))
             self.assertEqual("UNDETERMINED", records[0]["decision_status"])
+            self.assertEqual("CANCELLED", records[1]["decision_status"])
             self.assertFalse(self.driver.output)
             self.control.safe_shutdown()
 
@@ -161,7 +164,8 @@ class PolarityFileLoggingTests(unittest.TestCase):
                     self.assertEqual(key, record["manual_wiring"])
                     self.assertEqual("CHANNEL", record["manual_wiring_scope"])
                     self.assertEqual({"group": key, "structure": None, "structures": ["N-I-P", "P-I-N"],
-                                      "diagrams": diagrams, "red_contact": red, "black_contact": black},
+                                      "diagrams": diagrams, "red_contact": red, "black_contact": black,
+                                      "factor": -1 if red == "N" else 1},
                                      record["wiring"])
                     self.assertEqual(direction, record["forward_voltage_direction"])
                     self.assertEqual(direction, record["forward_current_direction"])

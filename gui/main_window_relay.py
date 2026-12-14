@@ -12,12 +12,21 @@ from .relay_settings_dialog import RelaySettingsDialog
 
 class MainWindowRelayMixin:
     def open_relay_settings(self) -> None:
+        from .configuration_recovery import require_relay_configuration_idle
+        try:
+            require_relay_configuration_idle(self)
+        except RelayError as exc:
+            self.report_error("REL-203", context={"operation": "relay_settings", "actual": str(exc)})
+            return
         dialog = RelaySettingsDialog(self.relay_settings_store, self.relay_service, self)
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self._update_white_light_control()
 
     def refresh_relay_connection(self) -> None:
-        self._update_white_light_control(self.relay_service.refresh_connection())
+        try:
+            self._update_white_light_control(self.relay_service.refresh_connection())
+        except RelayError as exc:
+            self.report_error("REL-203", context={"operation": "relay_rescan", "actual": str(exc)})
         self._update_measurement_controls()
 
     def toggle_white_light(self) -> None:
@@ -27,6 +36,9 @@ class MainWindowRelayMixin:
             if state is RelayState.ON:
                 self.relay_service.group_off("white_light", "main_window")
             else:
+                from .configuration_recovery import ensure_configuration_ready
+                if not ensure_configuration_ready(self):
+                    return
                 self.relay_service.group_on("white_light", "main_window")
         except RelayError as exc:
             self.report_error(

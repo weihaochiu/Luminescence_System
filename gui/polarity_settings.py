@@ -6,10 +6,14 @@ from dataclasses import asdict, dataclass, fields
 from datetime import datetime
 import hashlib
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from core.i18n import tr
+from .settings_validation import model_errors
+
+LOG = logging.getLogger(__name__)
 
 
 def _now() -> str:
@@ -38,15 +42,17 @@ class PolarityMeasurementSettings:
     voc_compliance_v: float = 5.0
 
     def validate(self) -> list[str]:
-        errors: list[str] = []
-        if self.white_light_stabilization_ms < 0:
+        errors = model_errors(self, path="polarity")
+        if errors:
+            return errors
+        if not 0 <= self.white_light_stabilization_ms <= 600000:
             errors.append(tr("polarity.validation.white_light_wait"))
         if not 40.0 <= self.mains_frequency_hz <= 70.0:
             errors.append(tr("polarity.validation.mains_frequency"))
         if not 0.001 <= self.integration_nplc <= 100.0:
             errors.append(tr("polarity.validation.integration"))
         for name, settle in (("Jsc", self.jsc_settle_ms), ("Voc", self.voc_settle_ms)):
-            if settle < 0:
+            if not 0 <= settle <= 600000:
                 errors.append(tr("polarity.validation.settle_time", name=name))
         for name, count in (("Jsc", self.jsc_sample_count), ("Voc", self.voc_sample_count)):
             if not 1 <= count <= 1000:
@@ -54,11 +60,11 @@ class PolarityMeasurementSettings:
         for name, method in (("Jsc", self.jsc_aggregation), ("Voc", self.voc_aggregation)):
             if method not in {"median", "mean"}:
                 errors.append(tr("polarity.validation.aggregation", name=name))
-        if self.jsc_minimum_valid_ma_cm2 <= 0 or self.voc_minimum_valid_v <= 0:
+        if not 0 < self.jsc_minimum_valid_ma_cm2 <= 1000 or not 0 < self.voc_minimum_valid_v <= 10:
             errors.append(tr("polarity.validation.minimum_values"))
-        if self.jsc_max_variation_percent < 0 or self.voc_max_variation_percent < 0:
+        if not 0 <= self.jsc_max_variation_percent <= 1000 or not 0 <= self.voc_max_variation_percent <= 1000:
             errors.append(tr("polarity.validation.variation"))
-        if self.jsc_compliance_ma_cm2 <= 0 or self.voc_compliance_v <= 0:
+        if not 0 < self.jsc_compliance_ma_cm2 <= 1000 or not 0 < self.voc_compliance_v <= 10:
             errors.append(tr("polarity.validation.compliance"))
         return errors
 
@@ -67,6 +73,8 @@ class PolarityMeasurementSettings:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> "PolarityMeasurementSettings":
+        if data is not None and not isinstance(data, dict):
+            raise ValueError("Polarity settings must be a JSON object")
         source = data or {}
         allowed = {item.name for item in fields(cls)}
         return cls(**{key: value for key, value in source.items() if key in allowed})
@@ -85,35 +93,49 @@ class PolarityMeasurementSettings:
 class PolaritySettingsStore:
     schema_version = 1
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, *, recover: bool = False) -> None:
         self.path = path
         self.settings = PolarityMeasurementSettings()
-        self.load()
+        self.load_error = ""
+        try:
+            self.load()
+        except Exception as exc:
+            if not recover:
+                raise
+            self.settings = PolarityMeasurementSettings()
+            self.load_error = str(exc)
+            LOG.exception("Polarity settings recovery; original file retained: %s", self.path)
 
     def load(self) -> None:
         if not self.path.exists():
             return
         payload = json.loads(self.path.read_text(encoding="utf-8"))
-        self.settings = PolarityMeasurementSettings.from_dict(
+        candidate = PolarityMeasurementSettings.from_dict(
             payload.get("polarity_measurement_settings", payload)
         )
+        if errors := candidate.validate():
+            raise ValueError("; ".join(errors))
+        self.settings = candidate
 
     def reset_defaults(self) -> None:
         self.settings = PolarityMeasurementSettings()
 
-    def save(self) -> None:
-        errors = self.settings.validate()
+    def save(self, settings: PolarityMeasurementSettings | None = None) -> None:
+        candidate = settings if settings is not None else self.settings
+        errors = candidate.validate()
         if errors:
             raise ValueError("極性確認設定無效：" + "；".join(errors))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "schema_version": self.schema_version,
             "saved_at": _now(),
-            "polarity_measurement_settings": self.settings.to_dict(),
+            "polarity_measurement_settings": candidate.to_dict(),
         }
         temporary = self.path.with_suffix(self.path.suffix + ".tmp")
-        temporary.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
-        temporary.replace(self.path)
+        try:
+            temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            temporary.replace(self.path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        self.settings = candidate
+        self.load_error = ""

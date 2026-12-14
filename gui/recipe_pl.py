@@ -8,6 +8,7 @@ from typing import Any
 from core.i18n import tr
 from .camera_exposure import OFFICIAL_EXPOSURE_MIN_US, OFFICIAL_EXPOSURE_MAX_US
 from .recipe_ae_stops import baseline_range_us, bracket_exposures_us
+from .settings_validation import model_errors
 
 
 @dataclass
@@ -58,7 +59,9 @@ class PLRecipe:
         return cls(**values)
 
     def validate(self, safety: Any = None) -> list[str]:
-        errors: list[str] = []
+        errors = model_errors(self, path="pl")
+        if errors:
+            return errors
         if type(self.enabled) is not bool:
             errors.append(tr("recipe.pl.validation.enabled"))
         if not self.enabled:
@@ -89,7 +92,10 @@ class PLRecipe:
 
 
 def finite_number(value: Any) -> bool:
-    return type(value) in (int, float) and math.isfinite(value)
+    try:
+        return type(value) in (int, float) and math.isfinite(value)
+    except OverflowError:
+        return False
 
 
 def validate_pl_camera(recipe: Any, camera: dict[str, Any]) -> list[str]:

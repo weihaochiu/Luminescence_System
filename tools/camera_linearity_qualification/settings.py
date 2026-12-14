@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -52,8 +53,33 @@ class QualificationCriteria:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "QualificationCriteria":
+        if not isinstance(payload, dict):
+            raise ValueError("Qualification criteria must be an object")
         known = cls.__dataclass_fields__
-        return cls(**{key: value for key, value in payload.items() if key in known})
+        if set(payload) - set(known):
+            raise ValueError("Unknown qualification criteria fields")
+        for key, value in payload.items():
+            default = known[key].default
+            if key == "version":
+                if value != CRITERIA_VERSION:
+                    raise ValueError("Unsupported qualification criteria version")
+                continue
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value <= 0
+                    or (isinstance(default, int) and not isinstance(value, int))):
+                raise ValueError(f"Invalid qualification criterion: {key}")
+            if ("fraction" in key or key.endswith("_r2") or key in {"compression_ratio", "dark_preview_light_ratio_max"}) and value > 1:
+                raise ValueError(f"Criterion must be in (0, 1]: {key}")
+            if key.endswith("_percent") and value > 100:
+                raise ValueError(f"Criterion must not exceed 100 percent: {key}")
+        result = cls(**payload)
+        if (result.pilot_low_dn >= result.pilot_high_dn
+                or result.pilot_middle_low_dn >= result.pilot_middle_high_dn
+                or result.saturation_warning_fraction >= result.saturation_reject_fraction
+                or not result.acceptable_r2 <= result.good_r2 <= result.excellent_r2
+                or not result.excellent_max_residual_percent <= result.good_max_residual_percent <= result.acceptable_max_residual_percent):
+            raise ValueError("Inconsistent qualification criteria bounds")
+        return result
 
     @classmethod
     def load(cls, path: str | Path) -> "QualificationCriteria":

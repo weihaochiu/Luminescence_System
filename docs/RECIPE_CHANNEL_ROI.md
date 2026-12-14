@@ -12,6 +12,10 @@ Recipe 正式量測前以元件的 **EL 發光** 定位，在獨立 Live View �
 
 選框採原始 image-pixel `(x, y, width, height)`；縮放與平移只影響顯示。不可變 snapshot 的 `camera.ROISelection` 保存定位條件、面積、極性結果、實際電流／電壓及清理結果。已在本次定位完成的極性結果會傳給正式 runner 保存及使用，避免框選後再次開啟白光重做極性量測。
 
+## ROI 提醒
+
+確認後如有 ROI 重疊／相同，或面積少於 16 像素，顯示確認警告，預設取消。16 像素只是提醒檢查覆蓋範圍的門檻，並非科學有效性的最低標準；操作者可確認繼續。
+
 ## 正式量測
 
 - 各 ROI 存在不可變 measurement snapshot 的 `camera.ChannelROIs`，納入 SHA-256。
@@ -24,11 +28,11 @@ Recipe 正式量測前以元件的 **EL 發光** 定位，在獨立 Live View �
 
 TIFF 儲存 ROI 原始 uint16 container 值，不進行位移、縮放、插值或加入註記。PNG／JPG 仍依既有 Effective DN 規則產生顯示副本，但來源改為同一個 ROI。單色 Footer JPG 是 ROI 顯示副本加上右側白底直式灰階 colorbar 與下方灰底頁尾。
 
-Shared Dark 維持每個 Gain／曝光／Repeat 一次實體拍攝，從同一 frame 分別裁切各 channel 的 ROI，儲存於 `DARK/CHn/`。因此實體拍攝計數與預估規則不變，Dark 輸出檔數會乘以啟用 channel 數。不同 ROI 尺寸時仍可正確配對。
+Shared Dark 在相應正式影像前取得，維持每個 Gain／曝光／Repeat 一次實體拍攝，從同一 frame 分別裁切各 channel 的 ROI，儲存於 `DARK/CHn/`。因此實體拍攝計數與預估規則不變，Dark 輸出檔數會乘以啟用 channel 數。不同 ROI 尺寸時仍可正確配對。
 
 每張 JSON 與 measurement manifest 增加 `ROIId`、`ChannelROI`、`SourceImageWidth`、`SourceImageHeight`。`ImageWidth`／`ImageHeight`、`ScientificShape` 與 `RawImageWidth`／`RawImageHeight` 表示裁切後像素尺寸；相機 `Resolution` 保留來源解析度。Dark 的 `ApplicableChannels` 只有對應 channel，`DarkScope=CHANNEL_ROI`。
 
-Pixel CSV 仍在 verified safe shutdown 後從裁切 TIFF 產生；RAW、DarkCorrected、ExposureNormalized 都只含 ROI 像素。配對除 Gain／曝光／Repeat／解析度／尺寸外，還必須比對 channel 與完整 ROI 座標，避免同尺寸不同位置誤配。CSV 的 X／Y 為 ROI 內的局部座標，原圖位置可用 JSON `ChannelROI` 的 x／y 還原。
+Pixel CSV 仍在 verified safe shutdown 後從裁切 TIFF 產生；RAW、DarkCorrected、ExposureNormalized 都只含 ROI 像素。配對除 Gain／曝光／Repeat／解析度／尺寸、實際曝光／Gain 與 bit depth／alignment 外，還必須比對 channel 與完整 ROI 座標，避免同尺寸不同位置誤配。CSV 的 X／Y 為 ROI 內的局部座標，原圖位置可用 JSON `ChannelROI` 的 x／y 還原。
 
 ## Footer 排版
 

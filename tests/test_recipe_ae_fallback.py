@@ -81,7 +81,7 @@ class RecipeAEFallbackTests(unittest.TestCase):
         self.assertFalse(result["metadata"]["RecipeAEConverged"])
         self.assertEqual("SDK_CONVFAIL", result["metadata"]["RecipeAEFallbackReason"])
         self.assertEqual(2050, result["metadata"]["RecipeAEBestMeanDN"])
-        self.assertTrue(result["metadata"]["RecipeAEBrightnessDeclined"])
+        self.assertTrue(result["metadata"]["RecipeAERawDNDeclined"])
 
     def test_timeout_uses_closest_candidate_without_marking_success(self):
         results, failures = self.run_ae(lambda _controller, _camera: None)
@@ -91,7 +91,7 @@ class RecipeAEFallbackTests(unittest.TestCase):
 
     def test_hardware_error_does_not_use_best_candidate(self):
         results, failures = self.run_ae(lambda controller, _camera:
-                                      controller.error_occurred.emit("USB connection failed"))
+                                      controller.hardware_error_occurred.emit("USB connection failed"))
         self.assertEqual([], results)
         self.assertIn("USB connection failed", str(failures[0]))
 

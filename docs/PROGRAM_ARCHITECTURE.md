@@ -1,5 +1,13 @@
 # EL 量測設備控制程式架構
 
+## V1.14.3 模組責任與失敗處理
+
+- main_window_measurement 以獨立 preflight guard 防止驗證等待中的重入；camera_preflight_wait 允許排隊影格完成驗證，並核對 Emergency generation。
+- configuration_recovery 集中設定復原提示與啟動 gate；Relay rescan 另有 operation lock 及 ownership guard。
+- runner 在對應正式影像前取得 Dark；輸出檔先 staging，metadata 為完成標記。postprocessor 只追蹤本次 jobs、核對實際配對，失敗亦更新最終檔案清單。
+- error_report_bundle 提供有界、遮蔽、主 log 優先的收集；handler lock 只用於 flush。對話框管理生成附件的失效與保留，不遞迴清除任意目錄。
+- prepare_update 僅下載／驗證及準備 job；更新已授權且舊 GUI 安全退出後，update_runner 才安裝依賴、備份／替換與啟動驗證。update_launcher 限制 job／interpreter 範圍，損壞紀錄隔離保存。
+
 ## 異常路徑與安全閘門（1.14.2）
 
 EmergencyManager 的執行中旗標獨立於 abort latch 與 generation，直到所有關閉動作及 completed signal 完成才釋放；期間 begin_operator_operation 拒絕建立新 token，重入 trigger 回傳 pending report。一般完成後仍由操作者明確開始下一次操作。

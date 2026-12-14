@@ -32,7 +32,9 @@ from .measurement_snapshot import (
     build_el_matrix_snapshot,
     save_el_matrix_snapshot,
     snapshot_payload,
+    bind_run_directory,
 )
+from .output_atomic import atomic_csv, atomic_json, append_point_csv
 from .recipe_store import ChannelRecipe, Recipe
 from .numeric import format_voltage_number
 from .dark_iv_chart import save_dark_iv_plot_png
@@ -278,6 +280,12 @@ class ELMatrixRunner(PLRunnerMixin):
             isolated = Recipe.from_dict(
                 snapshot_payload(measurement_snapshot)["recipe"]["complete_snapshot"]
             )
+            frozen_samples = {item["channel"]: item["sample_id"]
+                              for item in measurement_snapshot["channels"]}
+            if sample_ids is None:
+                self.sample_ids = frozen_samples
+            elif self.sample_ids != frozen_samples:
+                raise ValueError("Sample IDs do not match the measurement snapshot")
         self.snapshot = measurement_snapshot
         self.recipe = isolated
         camera = snapshot_payload(self.snapshot).get("camera", {})
@@ -310,6 +318,7 @@ class ELMatrixRunner(PLRunnerMixin):
         self.now = now
         self.run_id = self.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid4().hex[:8]
         self.run_directory = self.output_root / self.run_id
+        self.snapshot = bind_run_directory(self.snapshot, self.run_directory)
         self._completed = 0
         self._eta = _RuntimeETA(self.plan)
         self._polarity: dict[str, dict[str, Any]] = {}
@@ -317,7 +326,7 @@ class ELMatrixRunner(PLRunnerMixin):
         self._output_started: float | None = None
         self._last_progress: MatrixRuntimeProgress | None = None
         self._last_progress_at = monotonic()
-        self._shared_dark_frames: dict[tuple[int, float], list[np.ndarray]] = {}
+        self._dark_completed: dict[tuple[int, float], int] = {}
         self._auto_dark_profiles: dict[tuple[int, float], dict[str, Any]] = {}
         self._active_ae_metadata: dict[str, Any] = {}
         self._active_capture_settings = self.plan.matrix
@@ -354,18 +363,11 @@ class ELMatrixRunner(PLRunnerMixin):
                 self._run_all_polarities()
             else:
                 self._configure_recipe_polarity()
-            if "dark_frame" in self.execution_plan.keys:
-                self._eta.begin_fixed(self.plan.matrix.estimated_shared_dark_overhead_s)
-                self.hardware.prepare_shared_dark()
-                self._eta.finish_fixed()
-                self._run_shared_dark_once()
+            if self.plan.matrix.dark_frame_enabled and self.plan.resolved_dark_profiles:
+                self._ensure_dark_profiles(self.plan.resolved_dark_profiles, self.plan.repeat,
+                                           source_mode="EL", channel=None)
             for channel_index, channel in enumerate(self.plan.channels, start=1):
                 self._run_channel(channel, channel_index)
-            if "auto_dark_frame" in self.execution_plan.keys:
-                self._eta.begin_fixed(self.plan.matrix.estimated_shared_dark_overhead_s)
-                self.hardware.prepare_shared_dark()
-                self._eta.finish_fixed()
-                self._run_shared_dark_once()
             self.check_cancel()
             final_manifest = self._write_final_files_manifest()
             result = {
@@ -391,6 +393,14 @@ class ELMatrixRunner(PLRunnerMixin):
                 if failure is not None:
                     raise RuntimeError(f"{failure}; Safe shutdown failed: {cleanup}") from failure
                 raise
+            finally:
+                if self.run_directory.is_dir():
+                    try:
+                        self._write_final_files_manifest()
+                    except Exception:
+                        LOG.exception("Could not update final file inventory after shutdown")
+                        if failure is None:
+                            raise
         normalized = dict(shutdown_result)
         required = (
             "smu_output_off", "routing_off", "white_light_off",
@@ -479,17 +489,51 @@ class ELMatrixRunner(PLRunnerMixin):
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
 
-    def _run_shared_dark_once(self) -> None:
+    def _ensure_dark_profiles(self, profiles, repeats, *, source_mode, channel) -> bool:
+        if not self.plan.matrix.dark_frame_enabled:
+            return False
+        profiles = tuple(profiles)
+        self.plan.register_dark_profiles(profiles, repeats)
+        for gain, exposure in profiles:
+            append_manifest(self.run_directory / "dark_profile_sources.csv", {
+                "Gain": gain, "ExposureMs": exposure, "RequiredRepeats": repeats,
+                "SourceMeasurementType": source_mode,
+                "Channel": "ALL" if channel is None else channel.channel,
+                "ExposureMode": getattr(self._active_capture_settings, "exposure_mode", "auto"),
+                "AutoExposure": self._auto_dark_profiles.get((gain, exposure), {}),
+            })
+        missing = {profile: repeats for profile in profiles
+                   if self._dark_completed.get(profile, 0) < repeats}
+        if not missing:
+            if channel is not None:
+                restore = self.plan.matrix.estimated_routing_transition_s + (
+                    self.recipe.pl.light_stabilization_s + self.recipe.pl.circuit_stabilization_s
+                    if source_mode.startswith("PL_") else self.plan.matrix.stabilization_ms / 1000)
+                self._eta.consume_fixed(self.plan.matrix.estimated_shared_dark_overhead_s
+                                        + self.plan.matrix.shared_dark_stabilization_s + restore)
+            return False
+        self.check_cancel()
+        self._output_started = None
+        if source_mode.startswith("PL_"):
+            self.hardware.stop_pl_light()
+        self._eta.begin_fixed(self.plan.matrix.estimated_shared_dark_overhead_s
+                              + self.plan.matrix.shared_dark_stabilization_s)
+        self.hardware.prepare_shared_dark()
+        self.check_cancel()
+        self._phase("Dark Stabilization", "Verified all excitation OFF; waiting before Shared Dark")
+        interruptible_wait(self.plan.matrix.shared_dark_stabilization_s, self.check_cancel)
+        self._eta.finish_fixed()
+        self._run_shared_dark_once(missing)
+        return True
+
+    def _run_shared_dark_once(self, profiles) -> None:
         self._phase("Shared Dark", "Verified SMU, white light and routing OFF")
         applicable = [channel.channel for channel in self.plan.channels]
         dark_total = self.plan.estimate().shared_dark_captures
         dark_index = 0
-        profiles = self.plan.resolved_dark_profiles
         dark_total = sum(profiles.values())
-        self._active_capture_settings = self.plan.matrix
         for (gain, exposure), repeats in profiles.items():
-            self._active_ae_metadata = self._auto_dark_profiles.get((gain, exposure), {})
-            for repeat_index in range(1, repeats + 1):
+            for repeat_index in range(self._dark_completed.get((gain, exposure), 0) + 1, repeats + 1):
                 dark_index += 1
                 capture = MatrixCapture(
                     measurement_type="DARK",
@@ -511,6 +555,7 @@ class ELMatrixRunner(PLRunnerMixin):
                     overall_total=self.plan.estimate().overall_captures,
                 )
                 self._capture_and_save(capture, None, applicable)
+                self._dark_completed[(gain, exposure)] = repeat_index
 
     def _run_channel(self, channel: ChannelRecipe, channel_index: int) -> None:
         if self.channel_rois is not None:
@@ -535,6 +580,8 @@ class ELMatrixRunner(PLRunnerMixin):
             points_per_repeat = max(1, point_total // repeat_total)
 
             def report_dark_iv_point(row: Mapping[str, Any]) -> None:
+                sample = sanitize_filename(self.sample_ids[channel.channel])
+                append_point_csv(self.run_directory / f"{channel.channel}_{sample}" / "DARK_IV" / "dark_iv.csv", dict(row))
                 repeat_index = int(row.get("Repeat", 1))
                 point_index = int(row.get("PointIndex", 1))
                 current = (repeat_index - 1) * points_per_repeat + point_index
@@ -606,27 +653,8 @@ class ELMatrixRunner(PLRunnerMixin):
                     self._phase("Auto Exposure", f"{channel.channel} — {condition}", channel, channel_index)
                     result = self.hardware.auto_exposure(self.plan.matrix, self.check_cancel)
                     self.check_cancel()
-                    gain = int(result["gain_percent"])
-                    exposure = int(result["exposure_us"]) / 1000.0
-                    if (not 0 < exposure <= self.plan.matrix.auto_max_exposure_ms
-                            or gain < 100
-                            or (self.plan.matrix.auto_gain_mode == "fixed"
-                                and gain != self.plan.matrix.auto_gain_percent)):
-                        raise RuntimeError("Recipe AE returned invalid Exposure/Gain")
-                    from .recipe_ae_stops import baseline_range_us, bracket_exposures_us
-                    minimum, maximum = baseline_range_us(
-                        self.plan.matrix.auto_exposure_stops, self.plan.matrix.auto_max_exposure_ms)
-                    baseline_us = int(result["exposure_us"])
-                    if not minimum <= baseline_us <= maximum:
-                        raise RuntimeError("Recipe AE baseline cannot accommodate the requested Stop list")
-                    bracket_us = bracket_exposures_us(baseline_us, self.plan.matrix.auto_exposure_stops)
-                    profiles = tuple((gain, value / 1000.0) for value in bracket_us)
-                    condition_metadata = {
-                        profile: {**result["metadata"],
-                                  "RecipeAEBaselineExposureUs": baseline_us,
-                                  "RecipeAEStop": stop}
-                        for profile, stop in zip(profiles, self.plan.matrix.auto_exposure_stops)
-                    }
+                    from .recipe_capture_profiles import resolve_capture_profiles
+                    bracket_us, profiles, condition_metadata = resolve_capture_profiles(self.plan.matrix, result)
                     self._auto_dark_profiles.update(condition_metadata)
                     self._eta.finish_fixed()
                     self._eta.resolve_auto_exposure(sum(bracket_us) / 1_000_000.0,
@@ -637,6 +665,21 @@ class ELMatrixRunner(PLRunnerMixin):
                                      for exposure in self.plan.exposures_ms)
                     self._active_ae_metadata = {}
                 self.plan.register_dark_profiles(profiles, self.plan.repeat)
+                if self.plan.matrix.exposure_mode == "auto":
+                    changed = self._ensure_dark_profiles(profiles, self.plan.repeat, source_mode="EL", channel=channel)
+                    if changed:
+                        self.check_cancel()
+                        self._route(channel, channel_index, "Restore EL after Shared Dark")
+                        self.hardware.apply_polarity_factor(int(polarity["polarity_factor"]))
+                        if voltage is not None:
+                            self.hardware.set_voltage(voltage, self.plan.matrix.current_compliance_ma)
+                        else:
+                            self.hardware.set_current(self.recipe.matrix_source_current_ma(channel, density) / 1000,
+                                                      self.plan.matrix.voltage_compliance_v)
+                        self._output_started = monotonic()
+                        self._eta.begin_fixed(self.plan.matrix.stabilization_ms / 1000)
+                        interruptible_wait(self.plan.matrix.stabilization_ms / 1000, self.check_cancel)
+                        self._eta.finish_fixed()
                 for gain, exposure in profiles:
                     if self.plan.matrix.exposure_mode == "auto":
                         self._active_ae_metadata = condition_metadata[(gain, exposure)]
@@ -705,11 +748,8 @@ class ELMatrixRunner(PLRunnerMixin):
             "MeasuredPowerW",
             "ComplianceTripped",
         ]
-        with csv_path.open("w", newline="", encoding="utf-8-sig") as stream:
-            writer = csv.DictWriter(stream, fieldnames=fields)
-            writer.writeheader()
-            writer.writerows(rows)
-        timestamp = self.now().isoformat(timespec="seconds")
+        atomic_csv(csv_path, fields, rows)
+        timestamp = capture_timestamp(self.now())
         settings = self.recipe.to_dict()["dark_iv"]
         footer_lines = (
             f"Timestamp: {timestamp} | Channel: {channel.channel} | "
@@ -758,9 +798,7 @@ class ELMatrixRunner(PLRunnerMixin):
             "PlotFooter": list(footer_lines),
             "SnapshotSha256": self.snapshot["snapshot_sha256"],
         }
-        (folder / "dark_iv.json").write_text(
-            json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        atomic_json(folder / "dark_iv.json", metadata)
         return png_path
 
     def _capture_and_save(self, capture: MatrixCapture, channel: ChannelRecipe | None,
@@ -777,7 +815,13 @@ class ELMatrixRunner(PLRunnerMixin):
         )
         self.check_cancel()
         self.report_frame(frame.image)
-        readback = self.hardware.readback() if capture.measurement_type in {"EL", "PL_SC"} else None
+        from .smu_control import SMUComplianceError
+        compliance_error = None
+        try:
+            readback = self.hardware.readback() if capture.measurement_type in {"EL", "PL_SC"} else None
+        except SMUComplianceError as exc:
+            readback = exc.readback
+            compliance_error = exc
         timestamp = capture_timestamp(frame.timestamp)
         metadata = self._metadata(capture, channel, applicable_channels, frame, readback, timestamp)
         folder, stem = self._output_location(capture, channel)
@@ -837,11 +881,9 @@ class ELMatrixRunner(PLRunnerMixin):
         self._completed += 1
         self._eta.complete_capture(capture.exposure_ms / 1000.0, elapsed)
         self._emit_capture_progress(capture, channel)
-        if capture.measurement_type == "DARK" and self.channel_rois is None:
-            self._shared_dark_frames.setdefault(
-                (int(capture.gain_percent), float(capture.exposure_ms)), []
-            ).append(source.copy())
-        return source.copy()
+        if compliance_error is not None:
+            raise compliance_error
+        return source
 
     def _metadata(self, capture: MatrixCapture, channel: ChannelRecipe | None,
                   applicable_channels: list[str] | None, frame: CapturedFrame,
@@ -895,6 +937,10 @@ class ELMatrixRunner(PLRunnerMixin):
             "MeasuredCurrentDensity": measured_density,
             "MeasuredVoltageV": voltage_v,
             "MeasuredVoltage": voltage_v,
+            "MeasuredElectricalCoordinate": "physical_smu",
+            "ElectricalReadbackTiming": "after_exposure" if readback is not None else "not_measured",
+            "ComplianceTripped": bool(getattr(readback, "compliance_tripped", False)),
+            "CaptureStatus": "compliance_tripped" if getattr(readback, "compliance_tripped", False) else "completed",
             "VoltageComplianceV": (
                 self.plan.matrix.voltage_compliance_v if current_mode else None
             ),
@@ -912,6 +958,8 @@ class ELMatrixRunner(PLRunnerMixin):
             "ExposureNormalizationMs": actual_exposure_ms,
             "RepeatIndex": capture.repeat_index, "RepeatTotal": capture.repeat_total,
             "CameraTemperature": frame.camera_temperature_c, "Timestamp": timestamp,
+            "TimestampSemantics": "frame_received_after_exposure",
+            "CameraTemperatureMeasurementTiming": "after_frame_received",
             "DarkScope": None, "SharedDark": False, "ApplicableChannels": [],
             "PolarityCheckEnabled": self.recipe.polarity.enabled, "PolarityCheckStatus": None,
             "Polarity": None, "PolarityFactor": None, "Jsc": None, "Voc": None,
@@ -923,17 +971,32 @@ class ELMatrixRunner(PLRunnerMixin):
             "RecipeAEConverged": (True if self.plan.matrix.exposure_mode == "auto" else None),
             **self._active_ae_metadata,
         }
+        metadata["ActualGainPercent"] = (frame.camera_metadata.get("FrameGainPercent")
+                                        or frame.camera_metadata.get("GainReadback"))
         if capture.measurement_type == "DARK":
+            for key in tuple(metadata):
+                if key.startswith("RecipeAE"):
+                    metadata.pop(key)
             metadata.update({"DarkScope": "SHARED_SUBSTRATE", "SharedDark": True,
                              "ApplicableChannels": applicable_channels or [],
                              "PolarityCheckEnabled": False,
-                             "PolarityCheckStatus": "NOT_APPLICABLE"})
+                             "PolarityCheckStatus": "NOT_APPLICABLE",
+                             "RecipeExposureMode": "manual",
+                             "DarkExposureSource": "resolved_recipe_profiles",
+                             "DarkProfileProvenancePath": str(self.run_directory / "dark_profile_sources.csv"),
+                             "DarkAcquisitionTiming": "before_matching_light_captures",
+                             "DarkStabilizationS": self.plan.matrix.shared_dark_stabilization_s})
         else:
             polarity = self._polarity[capture.channel]
             metadata.update({"PolarityCheckStatus": polarity["polarity_check_status"],
                              "Polarity": polarity.get("polarity_result"),
                              "PolarityFactor": polarity["polarity_factor"],
                              "Jsc": polarity.get("Jsc"), "Voc": polarity.get("Voc"),
+                             "JscSource": "polarity_check_statistics",
+                             "VocSource": "polarity_check_statistics",
+                             "PolarityDecision": dict(polarity),
+                             "PLCaptureVocV": None,
+                             "PLCaptureVocStatus": "not_measured_open_routing" if capture.measurement_type == "PL_OC" else "not_applicable",
                              "PolarityTimestamp": polarity.get("polarity_timestamp")})
         if capture.measurement_type in {"PL_OC", "PL_SC"}:
             metadata.update({"PLCircuit": "OC" if capture.measurement_type == "PL_OC" else "SC",
@@ -948,7 +1011,7 @@ class ELMatrixRunner(PLRunnerMixin):
 
     def _output_location(self, capture: MatrixCapture,
                          channel: ChannelRecipe | None) -> tuple[Path, str]:
-        exposure = sanitize_filename(f"{capture.exposure_ms:g}")
+        exposure = sanitize_filename(format(capture.exposure_ms, ".17g"))
         if channel is None:
             return self.run_directory / "DARK", (
                 f"N{capture.overall_index:06d}_SHARED_DARK_G{capture.gain_percent}_"
@@ -966,7 +1029,7 @@ class ELMatrixRunner(PLRunnerMixin):
                 format_voltage_number(float(capture.commanded_voltage_v))
             )
         else:
-            electrical = "J" + sanitize_filename(f"{capture.current_density_ma_cm2:g}")
+            electrical = "J" + sanitize_filename(format(capture.current_density_ma_cm2, ".17g"))
         return self.run_directory / f"{channel.channel}_{safe_sample}" / "EL", (
             f"N{capture.overall_index:06d}_{safe_sample}_{channel.channel}_"
             f"{electrical}_G{capture.gain_percent}_E{exposure}_R{capture.repeat_index}"
@@ -974,14 +1037,11 @@ class ELMatrixRunner(PLRunnerMixin):
 
     def _write_final_files_manifest(self) -> Path:
         target = self.run_directory / "final_files_manifest.csv"
-        files = sorted(path for path in self.run_directory.rglob("*") if path.is_file() and path != target)
-        with target.open("w", newline="", encoding="utf-8-sig") as stream:
-            writer = csv.DictWriter(stream, fieldnames=("RelativePath", "AbsolutePath", "SizeBytes", "Sha256"))
-            writer.writeheader()
-            for path in files:
-                writer.writerow({"RelativePath": str(path.relative_to(self.run_directory)),
+        files = sorted(path for path in self.run_directory.rglob("*") if path.is_file() and path != target and not path.name.endswith(".tmp"))
+        atomic_csv(target, ("RelativePath", "AbsolutePath", "SizeBytes", "Sha256"),
+            [{"RelativePath": str(path.relative_to(self.run_directory)),
                                  "AbsolutePath": str(path), "SizeBytes": path.stat().st_size,
-                                 "Sha256": sha256_file(path)})
+                                 "Sha256": sha256_file(path)} for path in files])
         return target
 
     def _progress_time(self) -> tuple[float, datetime]:

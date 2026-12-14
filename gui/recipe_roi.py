@@ -36,3 +36,19 @@ def crop_channel_frame(source: np.ndarray, roi: ROI) -> np.ndarray:
         raise ValueError("Recipe ROI requires a uint16 H×W scientific frame")
     x, y, width, height = validate_roi(roi, source.shape[1], source.shape[0])
     return source[y:y + height, x:x + width]
+
+
+def channel_roi_warnings(rois: Mapping[str, ROI]) -> list[str]:
+    """Operator review hints; 16 pixels is not a scientific validity limit."""
+    from core.i18n import tr
+    messages = []
+    names = list(rois)
+    for index, name in enumerate(names):
+        x, y, w, h = rois[name]
+        if w * h < 16:
+            messages.append(tr("recipe.roi.small_warning", channel=name, pixels=w * h))
+        for other in names[index + 1:]:
+            ox, oy, ow, oh = rois[other]
+            if min(x + w, ox + ow) > max(x, ox) and min(y + h, oy + oh) > max(y, oy):
+                messages.append(tr("recipe.roi.overlap_warning", first=name, second=other))
+    return messages

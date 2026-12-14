@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -16,6 +17,7 @@ import numpy as np
 import tifffile
 
 from .measurement_output import sha256_file, write_mono_array_csv_atomic
+from .output_atomic import atomic_json as _atomic_json, atomic_csv as _atomic_csv
 
 
 SAFE_SHUTDOWN_KEYS = (
@@ -47,31 +49,6 @@ class PixelCSVPostprocessError(RuntimeError):
     pass
 
 
-def _atomic_json(path: Path, payload: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    try:
-        temporary.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
-def _atomic_csv(path: Path, fieldnames: list[str], rows: list[Mapping[str, Any]]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    try:
-        with temporary.open("w", newline="", encoding="utf-8-sig") as stream:
-            writer = csv.DictWriter(stream, fieldnames=fieldnames, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows(rows)
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
-
-
 def _key(metadata: Mapping[str, Any]) -> tuple[Any, ...]:
     exposure = format(float(metadata["Exposure"]), ".12g")
     shape = metadata.get("ScientificShape")
@@ -87,6 +64,8 @@ def _key(metadata: Mapping[str, Any]) -> tuple[Any, ...]:
         tuple(int(value) for value in shape),
         tuple(int(value) for value in metadata.get("ChannelROI", ())),
         str(metadata.get("Channel", "")) if "ChannelROI" in metadata else "",
+        metadata.get("SensorBitDepth"), metadata.get("ContainerBitDepth"),
+        metadata.get("RawValueAlignment"),
     )
 
 
@@ -114,24 +93,30 @@ class PixelCSVPostprocessor:
                 "Pixel CSV is blocked until safe shutdown is fully verified"
             )
         previous = self._load_status()
-        records = {
+        previous_records = {
             str(item.get("job_id")): dict(item)
-            for item in previous.get("records", [])
-            if item.get("job_id")
+            for item in (previous.get("records", []) if isinstance(previous.get("records", []), list) else [])
+            if isinstance(item, dict) and item.get("job_id")
         }
-        started_at = previous.get("started_at") or self.now().isoformat(timespec="seconds")
+        records = {}
+        started_at = self.now().isoformat(timespec="milliseconds")
         try:
             snapshot = json.loads(
                 (self.run_directory / "measurement_snapshot.json").read_text(encoding="utf-8")
             )
             options = dict(snapshot.get("output", {}))
-            metadata_items = self._capture_metadata()
-            dark_by_key = {
-                _key(payload): (path, payload)
-                for path, payload in metadata_items
-                if payload.get("MeasurementType") == "DARK"
-            }
+            metadata_items = self._capture_metadata(require_tiff=bool(options.get("export_pixel_csv")))
+            dark_by_key = {}
+            for path, payload in metadata_items:
+                if payload.get("MeasurementType") == "DARK":
+                    key = _key(payload)
+                    if key in dark_by_key:
+                        raise PixelCSVPostprocessError(f"Ambiguous duplicate Shared Dark: {dark_by_key[key][0]} and {path}")
+                    dark_by_key[key] = (path, payload)
             jobs = self._jobs(metadata_items, dark_by_key, options)
+            records = {job["job_id"]: previous_records[job["job_id"]] for job in jobs
+                       if job["job_id"] in previous_records
+                       and self._record_is_valid(previous_records[job["job_id"]], job)}
         except Exception as exc:
             failure = {
                 "schema_version": 1,
@@ -145,6 +130,7 @@ class PixelCSVPostprocessor:
                 "error": str(exc),
             }
             _atomic_json(self.status_path, failure)
+            self._write_final_files_manifest()
             raise PixelCSVPostprocessError(str(exc)) from exc
         status: dict[str, Any] = {
             "schema_version": 1,
@@ -216,19 +202,36 @@ class PixelCSVPostprocessor:
                 "error": str(exc),
             })
             _atomic_json(self.status_path, status)
+            self._write_final_files_manifest()
             raise PixelCSVPostprocessError(str(exc)) from exc
 
-    def _capture_metadata(self) -> list[tuple[Path, dict[str, Any]]]:
+    def _capture_metadata(self, *, require_tiff=True) -> list[tuple[Path, dict[str, Any]]]:
         captures: list[tuple[Path, dict[str, Any]]] = []
+        expected = set()
+        if self.measurement_manifest_path.is_file():
+            with self.measurement_manifest_path.open(encoding="utf-8-sig", newline="") as stream:
+                for row in csv.DictReader(stream):
+                    if row.get("MeasurementType") in {"DARK", "EL", "PL_OC", "PL_SC"}:
+                        path = Path(row.get("MetadataJsonPath", ""))
+                        if not path.is_file():
+                            raise PixelCSVPostprocessError(f"Missing capture metadata: {path}")
+                        expected.add(path.resolve())
         for path in sorted(self.run_directory.rglob("*.json")):
             if path.name in {"measurement_snapshot.json", "postprocess_status.json"}:
                 continue
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                continue
-            if payload.get("MeasurementType") in {"DARK", "EL", "PL_OC", "PL_SC"} and payload.get("RawTiffPath"):
+            except (OSError, ValueError) as exc:
+                raise PixelCSVPostprocessError(f"Unreadable run metadata: {path}: {exc}") from exc
+            if not isinstance(payload, dict):
+                raise PixelCSVPostprocessError(f"Invalid run metadata object: {path}")
+            if payload.get("MeasurementType") in {"DARK", "EL", "PL_OC", "PL_SC"}:
+                if require_tiff and not payload.get("RawTiffPath"):
+                    raise PixelCSVPostprocessError(f"Capture has no scientific TIFF: {path}")
                 captures.append((path, payload))
+                expected.discard(path.resolve())
+        if expected:
+            raise PixelCSVPostprocessError(f"Manifest references invalid capture metadata: {sorted(map(str, expected))}")
         return captures
 
     def _jobs(
@@ -261,6 +264,19 @@ class PixelCSVPostprocessor:
                         + str(metadata_path)
                     )
                 dark_metadata = None if dark_entry is None else dark_entry[1]
+                exposure_ms = float(payload.get("ActualExposureMs", payload.get("ExposureNormalizationMs", payload["Exposure"])))
+                if not math.isfinite(exposure_ms) or exposure_ms <= 0:
+                    raise PixelCSVPostprocessError(f"Invalid actual exposure: {metadata_path}")
+                if product != "RAW":
+                    if "ActualExposureMs" not in payload or "ActualExposureMs" not in dark_metadata:
+                        raise PixelCSVPostprocessError(f"Actual exposure is required for Dark correction: {metadata_path}")
+                    dark_exposure = float(dark_metadata["ActualExposureMs"])
+                    gain = payload.get("ActualGainPercent", payload.get("GainReadback"))
+                    dark_gain = dark_metadata.get("ActualGainPercent", dark_metadata.get("GainReadback"))
+                    if gain is None or dark_gain is None:
+                        raise PixelCSVPostprocessError(f"Actual Gain is required for Dark correction: {metadata_path}")
+                    if not math.isclose(exposure_ms, dark_exposure, rel_tol=0, abs_tol=1e-9) or gain != dark_gain:
+                        raise PixelCSVPostprocessError(f"Actual exposure/Gain differs from Shared Dark: {metadata_path}")
                 output_path = stem.with_name(stem.name + suffix)
                 job_id = f"{metadata_path.relative_to(self.run_directory)}::{product}"
                 jobs.append({
@@ -272,9 +288,8 @@ class PixelCSVPostprocessor:
                     "shared_dark_tiff": None if dark_metadata is None else str(dark_metadata["RawTiffPath"]),
                     "shared_dark_sha256": None if dark_metadata is None else sha256_file(dark_metadata["RawTiffPath"]),
                     "output_path": str(output_path),
-                    "exposure_ms": float(
-                        payload.get("ExposureNormalizationMs", payload["Exposure"])
-                    ),
+                    "exposure_ms": exposure_ms,
+                    "processing_version": 2,
                 })
         return jobs
 
@@ -286,8 +301,8 @@ class PixelCSVPostprocessor:
         product = str(job["product"])
         if product == "RAW":
             output_array = source
-            value_header = "DN"
-            unit = "DN"
+            value_header = "ContainerDN"
+            unit = "container DN"
         else:
             dark_path = Path(str(job["shared_dark_tiff"]))
             dark = np.asarray(tifffile.imread(dark_path))
@@ -300,15 +315,15 @@ class PixelCSVPostprocessor:
             corrected = source.astype(np.int32) - dark.astype(np.int32)
             if product == "DarkCorrected":
                 output_array = corrected
-                value_header = "DarkCorrectedDN"
-                unit = "DN"
+                value_header = "DarkCorrectedContainerDN"
+                unit = "container DN"
             else:
                 exposure_ms = float(job["exposure_ms"])
                 if exposure_ms <= 0:
                     raise ValueError("Exposure normalization requires Exposure > 0 ms")
                 output_array = corrected.astype(np.float64) / exposure_ms
-                value_header = "DN_per_ms"
-                unit = "DN/ms"
+                value_header = "ContainerDN_per_ms"
+                unit = "container DN/ms"
         write_mono_array_csv_atomic(
             output_path, output_array, value_header=value_header
         )
@@ -325,6 +340,9 @@ class PixelCSVPostprocessor:
             "value_header": value_header,
             "unit": unit,
             "array_dtype": str(output_array.dtype),
+            "processing_version": 2,
+            "exposure_ms": job["exposure_ms"],
+            "dark_method": "single_frame_no_gain_or_exposure_scaling" if product != "RAW" else None,
             "completed_at": self.now().isoformat(timespec="seconds"),
         }
 
@@ -342,11 +360,14 @@ class PixelCSVPostprocessor:
     def _record_is_valid(self, record: Mapping[str, Any], job: Mapping[str, Any]) -> bool:
         output = Path(str(record.get("output_csv", "")))
         return bool(
-            record.get("source_sha256") == job.get("source_sha256")
+            record.get("processing_version") == job.get("processing_version")
+            and record.get("exposure_ms") == job.get("exposure_ms")
+            and record.get("source_sha256") == job.get("source_sha256")
             and record.get("shared_dark_sha256") == job.get("shared_dark_sha256")
             and record.get("value_header")
             and record.get("unit")
             and record.get("array_dtype")
+            and output.resolve() == Path(str(job["output_path"])).resolve()
             and output.is_file()
             and record.get("output_sha256") == sha256_file(output)
         )
@@ -443,7 +464,8 @@ class PixelCSVPostprocessor:
         if not self.status_path.is_file():
             return {}
         try:
-            return json.loads(self.status_path.read_text(encoding="utf-8"))
+            value = json.loads(self.status_path.read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else {}
         except (OSError, ValueError):
             return {}
 

@@ -7,6 +7,8 @@ import hashlib
 import json
 import math
 import re
+import os
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +24,7 @@ from core.i18n import tr
 from .scientific_dn import effective_dn_to_uint8
 from .image_colorbar import GrayscaleColorbar
 from .numeric import format_voltage_number
+from .output_atomic import atomic_output_path, atomic_csv, atomic_json
 
 
 INVALID_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
@@ -29,6 +32,8 @@ INVALID_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
 
 def sanitize_filename(value: str, fallback: str = "sample") -> str:
     safe = INVALID_FILENAME.sub("_", value.strip()).rstrip(". ")
+    if safe.split(".", 1)[0].upper() in {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}:
+        safe = "_" + safe
     return safe or fallback
 
 
@@ -70,7 +75,7 @@ def format_el_footer(metadata: dict[str, Any]) -> tuple[str, str, str]:
         f"{metadata['Channel']}" + (f" / {metadata['ROIId']}" if metadata.get("ROIId") else "") + f" | {electrical} | "
         f"Gain={int(metadata['Gain'])}% | {exposure_text} | "
         f"Repeat={metadata['RepeatIndex']}/{metadata['RepeatTotal']}",
-        f"Measured: I={_number(metadata.get('MeasuredCurrentMa'))} mA | "
+        f"Measured (physical SMU, after exposure): I={_number(metadata.get('MeasuredCurrentMa'))} mA | "
         f"V={_number(metadata.get('MeasuredVoltage'), 3)} V | "
         f"Camera={_number(metadata.get('CameraTemperature'), 1)} °C | {metadata['Timestamp']}",
     )
@@ -100,14 +105,6 @@ def format_dark_footer(metadata: dict[str, Any]) -> tuple[str, str, str]:
         f"Repeat={metadata['RepeatIndex']}/{metadata['RepeatTotal']}",
         f"Camera={_number(metadata.get('CameraTemperature'), 1)} °C | {metadata['Timestamp']}",
     )
-
-
-def qimage_to_pillow(image: QImage) -> Image.Image:
-    rgb = image.convertToFormat(QImage.Format.Format_RGB888)
-    raw = bytes(rgb.bits())
-    return Image.frombuffer(
-        "RGB", (rgb.width(), rgb.height()), raw, "raw", "RGB", rgb.bytesPerLine(), 1
-    ).copy()
 
 
 def footer_layout(width: int, height: int, lines: Iterable[str]):
@@ -229,17 +226,13 @@ def write_mono_array_csv_atomic(
     if not value_header or value_header in {"x", "y"}:
         raise ValueError("Pixel CSV value header must identify the scientific value")
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    try:
+    with atomic_output_path(path) as temporary:
         with temporary.open("w", newline="", encoding="utf-8-sig") as stream:
             writer = csv.writer(stream)
             writer.writerow(("y", "x", value_header))
             for y in range(values.shape[0]):
                 for x in range(values.shape[1]):
                     writer.writerow((y, x, values[y, x].item()))
-        temporary.replace(path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def save_pixel_csv_products(
@@ -338,7 +331,8 @@ def save_scientific_tiff(path: Path, scientific_image: np.ndarray) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if source.ndim not in (2, 3) or (source.ndim == 3 and source.shape[2] != 3):
         raise ValueError("Scientific image must be H×W or H×W×3")
-    tifffile.imwrite(path, source, photometric="rgb" if source.ndim == 3 else "minisblack")
+    with atomic_output_path(path) as temporary:
+        tifffile.imwrite(temporary, source, photometric="rgb" if source.ndim == 3 else "minisblack")
 
 
 def save_matrix_capture(
@@ -348,6 +342,41 @@ def save_matrix_capture(
     metadata: dict[str, Any],
     output_options: Any,
 ) -> SavedCapture:
+    """Stage every product, then publish metadata last as the completion marker.
+
+    Filesystem replacement is atomic per file, not a multi-file transaction.
+    A crash before the final JSON leaves uncommitted products, never a complete
+    capture record pointing at products that have not been written yet.
+    """
+    output_stem.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".capture-", dir=output_stem.parent) as directory:
+        staged_metadata = dict(metadata)
+        saved = _save_matrix_capture_staged(scientific_image, preview_image,
+            Path(directory) / output_stem.name, staged_metadata, output_options)
+        staged_paths = [path for path in (saved.tiff_path, saved.png_path, saved.jpeg_path,
+                                         saved.footer_jpeg_path, saved.metadata_path) if path is not None]
+        targets = {path: output_stem.parent / path.name for path in staged_paths}
+        for target in targets.values():
+            if target.exists():
+                raise FileExistsError(f"Capture product already exists: {target}")
+        payload = json.loads(saved.metadata_path.read_text(encoding="utf-8"))
+        for key, value in list(payload.items()):
+            if isinstance(value, str) and Path(value) in targets:
+                payload[key] = str(targets[Path(value)])
+        atomic_json(saved.metadata_path, payload)
+        for path in staged_paths:
+            with path.open("rb+") as stream:
+                os.fsync(stream.fileno())
+        for path in staged_paths:
+            path.replace(targets[path])
+        metadata.update(payload)
+        hashes = dict(saved.file_hashes)
+        hashes["MetadataJsonSha256"] = sha256_file(targets[saved.metadata_path])
+        return SavedCapture(*(None if path is None else targets[path] for path in
+            (saved.tiff_path, saved.png_path, saved.jpeg_path, saved.footer_jpeg_path, saved.metadata_path)), hashes)
+
+
+def _save_matrix_capture_staged(scientific_image, preview_image, output_stem, metadata, output_options):
     output_stem.parent.mkdir(parents=True, exist_ok=True)
     if scientific_image is None:
         raise RuntimeError(
@@ -453,28 +482,20 @@ def append_manifest(path: Path, metadata: dict[str, Any]) -> None:
         key: json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value
         for key, value in metadata.items()
     }
-    exists = path.exists()
     fieldnames = list(row)
-    if exists:
+    previous = []
+    if path.exists():
         with path.open("r", newline="", encoding="utf-8-sig") as stream:
             reader = csv.DictReader(stream)
             fieldnames = list(reader.fieldnames or [])
             additions = [key for key in row if key not in fieldnames]
-            previous = list(reader) if additions else []
-        if additions:
-            fieldnames.extend(additions)
-            temporary = path.with_suffix(path.suffix + ".tmp")
-            with temporary.open("w", newline="", encoding="utf-8-sig") as stream:
-                writer = csv.DictWriter(stream, fieldnames=fieldnames)
-                writer.writeheader()
-                writer.writerows(previous)
-            temporary.replace(path)
-    with path.open("a", newline="", encoding="utf-8-sig") as stream:
-        writer = csv.DictWriter(stream, fieldnames=fieldnames)
-        if not exists:
-            writer.writeheader()
-        writer.writerow(row)
+            previous = list(reader)
+            if any(None in item for item in previous):
+                raise ValueError(f"Malformed measurement manifest: {path}")
+        fieldnames.extend(additions)
+    atomic_csv(path, fieldnames, [*previous, row])
 
 
 def capture_timestamp(now: datetime | None = None) -> str:
-    return (now or datetime.now().astimezone()).strftime("%Y-%m-%d %H:%M:%S")
+    value = now or datetime.now().astimezone()
+    return value.astimezone().isoformat(timespec="milliseconds")

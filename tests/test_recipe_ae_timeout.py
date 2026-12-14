@@ -103,6 +103,15 @@ class RecipeAETimeoutTests(unittest.TestCase):
                             nncam.NNCAM_EVENT_AUTOEXPO_CONV if outcome == "converged"
                             else nncam.NNCAM_EVENT_AUTOEXPO_CONVFAIL
                         )
+                        if outcome == "converged":
+                            import numpy as np
+                            from PySide6.QtGui import QImage
+                            controller._sensor_bit_depth, controller._raw_value_alignment = 12, "right"
+                            controller._frame_sequence = 1
+                            controller._scientific_frame_validated = True
+                            controller._frame_capture_metadata[1] = {"FrameExposureGainMetadataValid": True,
+                                "FrameExposureUs": 5000000, "FrameGainPercent": 338, "FrameTimestampUs": 75000000}
+                            controller.scientific_frame_ready.emit(np.full((3, 4), 2048, np.uint16), QImage(), 1)
                 return self.is_set()
 
         def cancel():

@@ -54,6 +54,8 @@ def _capture(
         "MeasurementType": measurement_type,
         "Gain": gain,
         "Exposure": exposure,
+        "ActualExposureMs": exposure,
+        "GainReadback": gain,
         "RepeatIndex": repeat,
         "Resolution": f"{array.shape[1]}x{array.shape[0]}",
         "ScientificShape": list(array.shape),
@@ -121,8 +123,8 @@ class PixelCSVPostprocessorTests(unittest.TestCase):
             status = PixelCSVPostprocessor(root, SAFE).run()
             corrected = root / "el_r2_pixels_dark_corrected.csv"
             normalized = root / "el_r2_pixels_exposure_normalized.csv"
-            self.assertEqual([3.0, 3.0], _values(corrected, "DarkCorrectedDN"))
-            self.assertEqual([0.3, 0.3], _values(normalized, "DN_per_ms"))
+            self.assertEqual([3.0, 3.0], _values(corrected, "DarkCorrectedContainerDN"))
+            self.assertEqual([0.3, 0.3], _values(normalized, "ContainerDN_per_ms"))
             self.assertEqual("completed", status["status"])
             metadata = json.loads((root / "el_r2.json").read_text(encoding="utf-8"))
             source = metadata["PixelCsvSources"]["DarkCorrected"]
@@ -216,8 +218,8 @@ class PixelCSVPostprocessorTests(unittest.TestCase):
             csv_path = root / "dark_pixels_raw.csv"
             with csv_path.open("r", newline="", encoding="utf-8-sig") as stream:
                 reader = csv.DictReader(stream)
-                self.assertEqual(["y", "x", "DN"], reader.fieldnames)
-                actual = [int(row["DN"]) for row in reader]
+                self.assertEqual(["y", "x", "ContainerDN"], reader.fieldnames)
+                actual = [int(row["ContainerDN"]) for row in reader]
             self.assertEqual(source.ravel().tolist(), actual)
 
     def test_dark_correction_preserves_negative_and_normalization_is_dn_per_ms(self) -> None:
@@ -231,15 +233,15 @@ class PixelCSVPostprocessorTests(unittest.TestCase):
             PixelCSVPostprocessor(root, SAFE).run()
             self.assertEqual(
                 [90.0, -10.0, 3995.0],
-                _values(root / "el_pixels_dark_corrected.csv", "DarkCorrectedDN"),
+                _values(root / "el_pixels_dark_corrected.csv", "DarkCorrectedContainerDN"),
             )
             self.assertEqual(
                 [9.0, -1.0, 399.5],
-                _values(root / "el_pixels_exposure_normalized.csv", "DN_per_ms"),
+                _values(root / "el_pixels_exposure_normalized.csv", "ContainerDN_per_ms"),
             )
             payload = json.loads((root / "el.json").read_text(encoding="utf-8"))
             self.assertEqual(
-                "DN/ms", payload["PixelCsvQuantities"]["ExposureNormalized"]["Unit"]
+                "container DN/ms", payload["PixelCsvQuantities"]["ExposureNormalized"]["Unit"]
             )
 
     def test_normal_completion_does_not_repeat_safe_shutdown(self) -> None:

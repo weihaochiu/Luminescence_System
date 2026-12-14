@@ -13,7 +13,7 @@ MAX_TEXT_LENGTH = 2_000
 MAX_TRACEBACK_LENGTH = 12_000
 SENSITIVE_FRAGMENTS = (
     "password", "passwd", "secret", "token", "credential", "api_key",
-    "api-key", "apikey", "authorization",
+    "api-key", "apikey", "authorization", "private_key", "private-key",
 )
 REDACTED = "[REDACTED]"
 _AUTHORIZATION_RE = re.compile(
@@ -22,9 +22,9 @@ _AUTHORIZATION_RE = re.compile(
     r"(?:\"[^\"]*\"|'[^']*'|[^\s,;&}\]]+)"
 )
 _SECRET_VALUE_RE = re.compile(
-    r"(?i)(?<![A-Za-z0-9_])((?:[\"']?)(?:access[_-]?token|refresh[_-]?token|"
-    r"password|passwd|token|"
-    r"secret|api[_-]?key|apikey|credential)(?:[\"']?)\s*[:=]\s*)"
+    r"(?i)(?<![A-Za-z0-9_])((?:[\"']?)[A-Za-z0-9_-]*"
+    r"(?:password|passwd|token|secret|api[_-]?key|private[_-]?key|credential)"
+    r"[A-Za-z0-9_-]*(?:[\"']?)\s*[:=]\s*)"
     r"(?:\"[^\"]*\"|'[^']*'|[^\s,;&}\]]+)"
 )
 _BEARER_RE = re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/=-]+")

@@ -70,6 +70,7 @@ def collect_preflight_errors(
     output_root: str | Path,
     global_safety: Any | None = None,
     light_metadata: Mapping[str, Any] | None = None,
+    sample_ids: Mapping[str, str] | None = None,
 ) -> list[str]:
     errors = list(recipe.validate(global_safety))
     if errors:
@@ -155,6 +156,7 @@ def collect_preflight_errors(
                 errors.append(tr("preflight.camera_snapshot_mismatch", key=key, snapshot=repr(camera_snapshot.get(key)), current=repr(current_camera.get(key))))
 
     root = Path(output_root)
+    errors.extend(validate_output_names(sample_ids or {}, root))
     try:
         root.mkdir(parents=True, exist_ok=True)
         probe = root / f".el_matrix_preflight_{uuid4().hex}.tmp"
@@ -178,3 +180,32 @@ def collect_preflight_errors(
         errors.append(tr("preflight.output_unwritable", path=str(root.resolve()), detail=exc))
     # Keep the dialog useful: report each unique blocker exactly once.
     return list(dict.fromkeys(errors))
+
+
+def validate_output_names(sample_ids: Mapping[str, str], output_root: str | Path) -> list[str]:
+    from .measurement_output import sanitize_filename
+    messages = []
+    root = str(Path(output_root).resolve())
+    for channel, sample_id in sample_ids.items():
+        if not isinstance(sample_id, str) or not sample_id.strip():
+            messages.append(tr("preflight.sample_name_invalid", channel=channel))
+            continue
+        safe = sanitize_filename(sample_id)
+        # Include run ID, channel folder, repeated sample in filename, numeric
+        # axes, ROI suffix and longest derived Pixel CSV suffix.
+        if len(safe) > 80 or len(root) + 2 * len(safe) + 145 >= 260:
+            messages.append(tr("preflight.sample_path_long", channel=channel, sample=sample_id))
+    return messages
+
+
+def collect_preflight_warnings(recipe: Recipe, *, max_recipe_time_s=1800.0,
+                               max_output_time_s=600.0, global_safety=None) -> list[str]:
+    estimate = ELMatrixPlan(recipe, global_safety=global_safety).estimate()
+    messages = []
+    if estimate.total_time_s > max_recipe_time_s:
+        messages.append(tr("preflight.recipe_watchdog_warning", estimate=f"{estimate.total_time_s:.1f}", limit=f"{max_recipe_time_s:g}"))
+    longest = max(estimate.output_on_per_setpoint_s, estimate.dark_iv_per_channel_s if recipe.dark_iv.enabled else 0,
+                  recipe.pl.light_stabilization_s if recipe.pl.modes() else 0)
+    if longest > max_output_time_s:
+        messages.append(tr("preflight.output_watchdog_warning", estimate=f"{longest:.1f}", limit=f"{max_output_time_s:g}"))
+    return messages

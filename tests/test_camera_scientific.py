@@ -174,6 +174,8 @@ class _FakeMonoCamera:
         if self.pull_error is not None:
             raise self.pull_error
         if _info is not None:
+            controller = self.callback_context[0]
+            _info.v3.width, _info.v3.height = controller._width, controller._height
             _info.v3.flag = self.frame_flags
             _info.v3.expotime = self.exposure_us
             _info.v3.expogain = self.gain_percent
@@ -304,6 +306,7 @@ class MonoScientificCameraTests(unittest.TestCase):
 
     def test_formal_capture_uses_trigger_flush_and_real_exposure_readback(self) -> None:
         camera = _FakeMonoCamera()
+        camera.get_ExpTimeRange = lambda: (100, 1_000_000, 1000)
         camera.real_exposure_offset_us = 1_000
         controller, errors = _open(camera)
         try:
@@ -339,6 +342,7 @@ class MonoScientificCameraTests(unittest.TestCase):
 
     def test_restarted_capture_ignores_events_from_old_stream(self) -> None:
         camera = _FakeMonoCamera()
+        camera.get_ExpTimeRange = lambda: (100, 1_000_000, 1000)
         controller, _ = _open(camera)
         try:
             old_context = camera.callback_context

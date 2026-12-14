@@ -2,12 +2,10 @@ from __future__ import annotations
 
 """Local log snapshots and a background ZIP export action for Settings."""
 
-from contextlib import ExitStack
 from datetime import datetime
 import logging
 import os
 from pathlib import Path
-import shutil
 from tempfile import TemporaryDirectory, mkstemp
 import zipfile
 
@@ -16,6 +14,7 @@ from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox
 
 from core.i18n import i18n, tr
+from core.error_report_bundle import collect_logs
 
 
 LOG = logging.getLogger(__name__)
@@ -28,63 +27,32 @@ class NoLogsError(RuntimeError):
 def create_log_zip(log_directory: Path, destination: Path) -> int:
     """Snapshot logs, then atomically publish a ZIP without modifying originals.
 
-    Hold active file-handler locks only while copying, so rotation cannot change
-    files mid-snapshot. Compression runs after releasing the logging locks.
+    Export only bounded, redacted .log tails (including numbered rotations).
+    Handler locks are used only for flushing; concurrent rotation is tolerated.
     Existing ZIP exports and links outside the log directory are excluded.
     """
 
     source = log_directory.resolve()
     destination = destination.resolve()
-    if not source.is_dir():
-        raise NoLogsError()
     if destination.suffix.lower() != ".zip":
         raise ValueError("The log archive must have a .zip extension")
-
-    archive_path: Path | None = None
+    files, _inventory = collect_logs(source, only_logs=True)
+    if not files:
+        raise NoLogsError()
+    archive_path = None
     try:
         with TemporaryDirectory(prefix="luminescence-log-snapshot-") as temporary:
             snapshot = Path(temporary)
-            with ExitStack() as locks:
-                for handler in logging.getLogger().handlers:
-                    if (isinstance(handler, logging.FileHandler)
-                            and Path(handler.baseFilename).resolve().is_relative_to(source)):
-                        handler.acquire()
-                        locks.callback(handler.release)
-                        handler.flush()
-                files = sorted(
-                    path for path in source.rglob("*")
-                    if path.is_file() and not path.is_symlink()
-                    and path.resolve().is_relative_to(source)
-                    and path.suffix.lower() != ".zip"
-                    and path.resolve() != destination
-                )
-                if not files:
-                    raise NoLogsError()
-                for path in files:
-                    target = snapshot / path.relative_to(source)
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    # Bound the copy even when a temperature CSV is still growing.
-                    with path.open("rb") as original, target.open("wb") as copied:
-                        remaining = os.fstat(original.fileno()).st_size
-                        while remaining > 0:
-                            chunk = original.read(min(remaining, 1024 * 1024))
-                            if not chunk:
-                                break
-                            copied.write(chunk)
-                            remaining -= len(chunk)
-                    shutil.copystat(path, target)
-
-            descriptor, name = mkstemp(
-                prefix=".luminescence-logs-", suffix=".zip", dir=destination.parent,
-            )
+            for name, content in files.items():
+                target = snapshot / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8", newline="")
+            descriptor, name = mkstemp(prefix=".luminescence-logs-", suffix=".zip", dir=destination.parent)
             os.close(descriptor)
             archive_path = Path(name)
-            with zipfile.ZipFile(
-                archive_path, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False,
-            ) as archive:
-                for path in files:
-                    relative = path.relative_to(source)
-                    archive.write(snapshot / relative, (Path("logs") / relative).as_posix())
+            with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
+                for name in files:
+                    archive.write(snapshot / name, name)
             os.replace(archive_path, destination)
             return len(files)
     finally:

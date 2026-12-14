@@ -140,10 +140,14 @@ class PolarityWiringDialog(QDialog):
         self.scopes = QButtonGroup(self)
         for index, key in enumerate(("channel", "measurement")):
             radio = QRadioButton(tr(f"polarity.wiring.scope_{key}"))
+            if index == 1 and not request.result.wiring_measurement_scope_allowed:
+                radio.setEnabled(False)
+                radio.setVisible(False)
             self.scopes.addButton(radio, index)
             layout.addWidget(radio)
         self.scopes.button(0).setChecked(True)
-        scope_note = QLabel(tr("polarity.wiring.scope_note"))
+        scope_note = QLabel(tr("polarity.wiring.scope_note" if request.result.wiring_measurement_scope_allowed
+                               else "polarity.wiring.manual_scope_note"))
         scope_note.setWordWrap(True)
         layout.addWidget(scope_note)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)

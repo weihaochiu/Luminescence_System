@@ -186,15 +186,16 @@ class RecipeAEStopTests(unittest.TestCase):
             result = runner.run()
             self.assertEqual(20, result['captures'])  # 12 EL + 4 unique Dark * 2.
             captures = [event for event in hardware.events if isinstance(event, tuple) and event[0] == 'capture']
-            self.assertEqual([1000, 1000, 250, 250, 500, 500,
-                              2000, 2000, 500, 500, 1000, 1000], [event[1] for event in captures[:12]])
+            self.assertEqual(20, len(captures))
             self.assertTrue(all(event[2] == 200 for event in captures))
             self.assertEqual(2, hardware.events.count(('ae', 'auto')))
             with (runner.run_directory / 'measurement_manifest.csv').open(encoding='utf-8-sig', newline='') as stream:
                 rows = list(csv.DictReader(stream))
-            self.assertEqual([1, 1, -1, -1, 0, 0] * 2, [float(row['RecipeAEStop']) for row in rows[:12]])
+            light_rows = [row for row in rows if row["MeasurementType"] == "EL"]
+            self.assertEqual([1, 1, -1, -1, 0, 0] * 2, [float(row['RecipeAEStop']) for row in light_rows])
+            self.assertEqual([1000, 1000, 250, 250, 500, 500, 2000, 2000, 500, 500, 1000, 1000], [float(row["Exposure"]) for row in light_rows])
             self.assertEqual([500000] * 6 + [1000000] * 6,
-                             [int(row['RecipeAEBaselineExposureUs']) for row in rows[:12]])
+                             [int(row['RecipeAEBaselineExposureUs']) for row in light_rows])
             self.assertTrue(all(None not in row for row in rows))
             self.assertEqual('completed', PixelCSVPostprocessor(runner.run_directory, result['safe_shutdown']).run()['status'])
             self.assertAlmostEqual(0, progress[-1].remaining_time_s)

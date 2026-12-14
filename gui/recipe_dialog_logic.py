@@ -78,7 +78,10 @@ class RecipeDialogLogicMixin:
 
     def _set_combo_data(self, combo: Any, value: Any) -> None:
         index = combo.findData(value)
-        combo.setCurrentIndex(index if index >= 0 else 0)
+        if index < 0:
+            combo.addItem(tr("recipe.unknown_value", value=str(value)), value)
+            index = combo.count() - 1
+        combo.setCurrentIndex(index)
 
     def _reload_list(self, *_args: Any, preferred_id: str = "") -> None:
         preferred_id = preferred_id or (
@@ -170,6 +173,7 @@ class RecipeDialogLogicMixin:
         self.auto_stops_edit.setText(", ".join(f"{value:g}" for value in matrix.auto_exposure_stops))
         self._set_exposure_mode_ui()
         self.dark_frame_enabled_check.setChecked(matrix.dark_frame_enabled)
+        self.shared_dark_stabilization_spin.setValue(matrix.shared_dark_stabilization_s)
         self._set_combo_data(self.matrix_output_mode_combo, matrix.output_mode)
         self.matrix_current_density_edit.setText(
             ", ".join(f"{value:g}" for value in matrix.current_density_ma_cm2)
@@ -238,13 +242,12 @@ class RecipeDialogLogicMixin:
         recipe.dark_iv.nplc = self.dark_nplc_spin.value()
         recipe.dark_iv.repeat_count = self.dark_repeat_spin.value()
         recipe.dark_iv.inter_scan_delay_s = self.dark_inter_delay_spin.value()
-        recipe.dark_iv.return_to_zero = self.dark_return_zero_check.isChecked()
-        recipe.dark_iv.output_off_after = self.dark_output_off_check.isChecked()
-        recipe.dark_iv.compliance_action = str(
-            self.dark_compliance_action_combo.currentData()
-        )
+        recipe.dark_iv.return_to_zero = True
+        recipe.dark_iv.output_off_after = True
+        recipe.dark_iv.compliance_action = "abort"
 
         recipe.el_matrix.dark_frame_enabled = self.dark_frame_enabled_check.isChecked()
+        recipe.el_matrix.shared_dark_stabilization_s = self.shared_dark_stabilization_spin.value()
         recipe.el_matrix.enabled = self.el_enabled_check.isChecked()
         if recipe.el_matrix.enabled:
             recipe.el_matrix.output_mode = str(self.matrix_output_mode_combo.currentData())
@@ -397,7 +400,7 @@ class RecipeDialogLogicMixin:
             self.dark_stable_spin, self.dark_start_spin, self.dark_stop_spin,
             self.dark_step_spin, self.dark_direction_combo, self.dark_dwell_spin,
             self.dark_compliance_spin, self.dark_nplc_spin, self.dark_repeat_spin,
-            self.dark_inter_delay_spin, self.dark_frame_enabled_check,
+            self.dark_inter_delay_spin, self.dark_frame_enabled_check, self.shared_dark_stabilization_spin,
             self.matrix_output_mode_combo, self.matrix_current_density_edit,
             self.matrix_voltage_edit,
             self.roi_current_density_spin, self.roi_voltage_spin,
@@ -443,8 +446,8 @@ class RecipeDialogLogicMixin:
     def _copy_recipe(self) -> None:
         if self.current_recipe is None:
             return
-        copied = self._read_form_to_recipe().clone()
         try:
+            copied = self._read_form_to_recipe().clone()
             self.store.upsert(copied)
         except Exception as exc:
             self._show_recipe_operation_failure(tr("recipe.save_failed"), "copy", exc)
@@ -538,16 +541,14 @@ class RecipeDialogLogicMixin:
     def _export_recipe(self) -> None:
         if self.current_recipe is None:
             return
-        recipe = self._read_form_to_recipe()
-        filename, _ = QFileDialog.getSaveFileName(
-            self, tr("recipe.export_title"), f"{recipe.name}.json", "JSON (*.json)"
-        )
-        if filename:
-            Path(filename).write_text(
-                json.dumps(
-                    {"schema_version": self.store.schema_version, "recipe": recipe.to_dict()},
-                    ensure_ascii=False,
-                    indent=2,
-                ),
-                encoding="utf-8",
+        try:
+            recipe = self._read_form_to_recipe()
+            filename, _ = QFileDialog.getSaveFileName(
+                self, tr("recipe.export_title"), f"{recipe.name}.json", "JSON (*.json)"
             )
+            if filename:
+                Path(filename).write_text(json.dumps(
+                    {"schema_version": self.store.schema_version, "recipe": recipe.to_dict()},
+                    ensure_ascii=False, indent=2), encoding="utf-8")
+        except Exception as exc:
+            self._show_recipe_operation_failure(tr("recipe.export_title"), "export", exc)

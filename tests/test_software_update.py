@@ -245,8 +245,9 @@ class PackageTests(UpdateFixture):
             update.subprocess, "run", side_effect=[SimpleNamespace(returncode=0, stdout=b"", stderr=b""),
                                                    SimpleNamespace(returncode=1, stdout=b"", stderr=b"pip failed")]
         ):
+            job_path = update.prepare_update(self.root, self.data, self.offer)
             with self.assertRaisesRegex(update.UpdateError, "dependencies"):
-                update.prepare_update(self.root, self.data, self.offer)
+                update.prepare_environment(job_path.parent, update.read_json(job_path))
         self.assertFalse((self.root / update.RUNTIME_RECORD).exists())
         self.assertEqual("print('old')\n", (self.root / "main.py").read_text())
 

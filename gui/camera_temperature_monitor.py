@@ -21,6 +21,9 @@ SAMPLING_INTERVAL_MS = 1000
 CHART_HISTORY_SECONDS = 30 * 60
 MAX_CHART_SAMPLES = CHART_HISTORY_SECONDS * 1000 // SAMPLING_INTERVAL_MS
 STALE_AFTER_SECONDS = 3.0
+# Application telemetry plausibility filter, not a vendor operating specification
+# or a safety/over-temperature interlock. Deployments may provide their own range.
+DEFAULT_VALID_RANGE_C = (-100.0, 150.0)
 
 
 class CameraTemperatureUnsupportedError(RuntimeError):
@@ -56,11 +59,16 @@ class CameraTemperatureMonitor(QObject):
         parent: QObject | None = None,
         interval_ms: int = SAMPLING_INTERVAL_MS,
         history_limit: int = MAX_CHART_SAMPLES,
+        valid_range_c: tuple[float, float] = DEFAULT_VALID_RANGE_C,
     ) -> None:
         super().__init__(parent)
         self._read_temperature_c = read_temperature_c
         self._is_connected = is_connected
         self._log_directory = Path(log_directory)
+        if (len(valid_range_c) != 2 or any(not math.isfinite(v) for v in valid_range_c)
+                or not -273.15 <= valid_range_c[0] < valid_range_c[1]):
+            raise ValueError("Temperature telemetry range must be finite, ordered, and above absolute zero")
+        self._valid_range_c = tuple(map(float, valid_range_c))
         self._history: deque[TemperatureSample] = deque(maxlen=max(1, history_limit))
         self._lock = RLock()
         self._latest_sample: TemperatureSample | None = None
@@ -129,7 +137,11 @@ class CameraTemperatureMonitor(QObject):
             self._history.clear()
         self._session_min_c = None
         self._session_max_c = None
-        self._open_csv()
+        try:
+            self._open_csv()
+        except Exception as exc:
+            self._close_csv()
+            self._log_read_failure(exc, operation="CSV open; logging disabled for this session")
         LOG.info(
             "Camera temperature monitor started path=%s model=%s identifier=%s interval_ms=%d",
             self._csv_path,
@@ -168,7 +180,7 @@ class CameraTemperatureMonitor(QObject):
             if value is None:
                 raise ValueError("camera temperature is unavailable")
             value_c = float(value)
-            if not math.isfinite(value_c) or not -273.15 <= value_c <= 1000.0:
+            if not math.isfinite(value_c) or not self._valid_range_c[0] <= value_c <= self._valid_range_c[1]:
                 raise ValueError(f"invalid camera temperature value: {value!r}")
         except CameraTemperatureUnsupportedError as exc:
             self._mark_unsupported(str(exc))
@@ -188,7 +200,11 @@ class CameraTemperatureMonitor(QObject):
         self._session_max_c = (
             value_c if self._session_max_c is None else max(self._session_max_c, value_c)
         )
-        self._write_sample(sample)
+        try:
+            self._write_sample(sample)
+        except Exception as exc:
+            self._close_csv()
+            self._log_read_failure(exc, operation="CSV write; logging disabled for this session")
         self.availability_changed.emit(True)
         self.sample_received.emit(sample)
 
@@ -222,6 +238,8 @@ class CameraTemperatureMonitor(QObject):
         return {
             "CameraTemperature_C": round(sample.value_c, 2),
             "CameraTemperatureTimestamp": sample.timestamp_text(),
+            "CameraTemperatureValidityRange_C": f"{self._valid_range_c[0]:g},{self._valid_range_c[1]:g}",
+            "CameraTemperatureValiditySource": "Application telemetry plausibility configuration",
         }
 
     def _open_csv(self) -> None:
@@ -252,11 +270,19 @@ class CameraTemperatureMonitor(QObject):
         self._csv_stream.flush()
 
     def _close_csv(self) -> None:
-        if self._csv_stream is not None:
-            self._csv_stream.flush()
-            self._csv_stream.close()
+        stream = self._csv_stream
         self._csv_stream = None
         self._csv_writer = None
+        if stream is not None:
+            try:
+                stream.flush()
+            except Exception as exc:
+                self._log_read_failure(exc, operation="CSV flush")
+            finally:
+                try:
+                    stream.close()
+                except Exception as exc:
+                    self._log_read_failure(exc, operation="CSV close")
 
     def _mark_unsupported(self, message: str) -> None:
         self._unsupported = True
@@ -264,9 +290,9 @@ class CameraTemperatureMonitor(QObject):
         self.availability_changed.emit(False)
         LOG.warning("Camera temperature API unsupported: %s", message)
 
-    def _log_read_failure(self, exc: Exception) -> None:
+    def _log_read_failure(self, exc: Exception, *, operation: str = "read") -> None:
         now = datetime.now().astimezone()
-        message = f"{type(exc).__name__}: {exc}"
+        message = f"{operation}: {type(exc).__name__}: {exc}"
         should_log = (
             message != self._last_error_message
             or self._last_error_log_at is None

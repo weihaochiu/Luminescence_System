@@ -55,5 +55,5 @@ def sdk_call(stage: str, function: Callable[..., _T], *args: Any) -> _T:
 def stop_for_configuration(controller: Any, stage: str) -> None:
     # Invalidate queued callbacks before stopping native acquisition.
     controller._stream_generation += 1
-    sdk_call(stage, controller._camera.Stop)
     controller._scientific_frame_validated = False
+    sdk_call(stage, controller._camera.Stop)

@@ -74,8 +74,8 @@ class RecipeWorkflowRefactorTests(unittest.TestCase):
                 self.assertEqual(
                     [
                         f"1. {tr('plan.initialize')}",
-                        "2. Channels",
-                        f"3. {tr('recipe.shared_dark_after')}",
+                        f"2. {tr('plan.shared_dark_frame')}",
+                        "3. Channels",
                         f"4. {tr('plan.output', resolution='full')}",
                         f"5. {tr('plan.safe_shutdown')}",
                     ],
@@ -220,7 +220,7 @@ class RecipeWorkflowRefactorTests(unittest.TestCase):
 
         plan_a = build_measurement_execution_plan(recipe)
         self.assertEqual(
-            ("initialize", "polarity", "channels", "auto_dark_frame", "output", "safe_shutdown"),
+            ("initialize", "polarity", "dark_frame", "channels", "output", "safe_shutdown"),
             plan_a.keys,
         )
 
@@ -236,7 +236,7 @@ class RecipeWorkflowRefactorTests(unittest.TestCase):
         recipe.el_matrix.dark_frame_enabled = True
         plan_c = build_measurement_execution_plan(recipe)
         self.assertEqual(
-            ("initialize", "channels", "auto_dark_frame", "output", "safe_shutdown"), plan_c.keys
+            ("initialize", "dark_frame", "channels", "output", "safe_shutdown"), plan_c.keys
         )
         serialized = json.dumps(plan_c.to_dict(), ensure_ascii=False)
         self.assertNotIn("skipped", serialized.casefold())
@@ -273,7 +273,7 @@ class RecipeWorkflowRefactorTests(unittest.TestCase):
             ],
             [child.title for child in polarity.children[0].children],
         )
-        shared_dark = next(step for step in plan.steps if step.key == "auto_dark_frame")
+        shared_dark = next(step for step in plan.steps if step.key == "dark_frame")
         self.assertEqual(["Gain 100%", "Gain 200%"], [child.title for child in shared_dark.children])
         self.assertTrue(all(not child.title.startswith("CH") for child in shared_dark.children))
         payload = json.dumps(plan.to_dict(), ensure_ascii=False)

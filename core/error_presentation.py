@@ -18,12 +18,13 @@ def event_summary(event: ErrorEvent) -> str:
     # A supplied translation is already specific (e.g. measured Voc/Jsc limits).
     if event.message_key:
         lines.append(sanitize_text(event.message))
-    if context.actual:
+    if context.actual and sanitize_text(context.actual) not in lines:
         lines.append(tr("errors.observed.actual", value=context.actual))
-    if context.exception_message and context.exception_message != context.actual:
+    if (context.exception_message and context.exception_message != context.actual
+            and sanitize_text(context.exception_message) not in lines):
         lines.append(tr("errors.observed.exception", kind=context.exception_type or "", value=context.exception_message))
     if not lines:
-        lines.extend((event.message, tr("errors.observed.no_reply")))
+        lines.extend((sanitize_text(event.message), tr("errors.observed.no_reply")))
     for field in ("operation", "channel", "instrument", "resource", "recipe", "sample_id",
                   "command", "expected", "source_mode", "setpoint", "compliance"):
         value = getattr(context, field)
@@ -43,7 +44,7 @@ def event_summary(event: ErrorEvent) -> str:
         unit = {"Voc": "V", "Jsc": "mA/cm²"}.get(measurement, "")
         lines.append(tr("errors.observed.samples", measurement=measurement,
                         unit=unit, value=context.extra["raw_samples"]))
-    return "\n\n".join(lines)
+    return sanitize_text("\n\n".join(dict.fromkeys(lines)))
 
 
 def event_actions(event: ErrorEvent) -> tuple[str, ...]:

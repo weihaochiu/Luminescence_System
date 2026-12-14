@@ -102,6 +102,7 @@ def _matrix_channel_steps(recipe: Recipe) -> Iterable[ExecutionStep]:
                           gain_mode=matrix.auto_gain_mode,
                           fixed_gain=matrix.auto_gain_percent if matrix.auto_gain_mode == "fixed" else None,
                           target_percent=matrix.auto_target_percent),
+                    *(() if not matrix.dark_frame_enabled else (_leaf("matched_dark", tr("plan.matched_dark_before")),)),
                     *tuple(ExecutionStep(
                         f"stop_{stop:g}", tr("recipe.ae_stop_step", stop=f"{stop:+g}"),
                         tuple(_leaf(f"repeat_{index}", tr("plan.repeat", index=index))
@@ -143,6 +144,7 @@ def _matrix_channel_steps(recipe: Recipe) -> Iterable[ExecutionStep]:
                           wait_s=recipe.pl.circuit_stabilization_s),
                     _leaf("auto_exposure", tr("recipe.auto_exposure"),
                           target_percent=settings.auto_target_percent, gain_mode=settings.auto_gain_mode),
+                    *(() if not matrix.dark_frame_enabled else (_leaf("matched_dark", tr("plan.matched_dark_before")),)),
                     *tuple(ExecutionStep(f"stop_{stop:g}", tr("recipe.ae_stop_step", stop=f"{stop:+g}"),
                         tuple(_leaf(f"repeat_{index}", tr("plan.repeat", index=index))
                               for index in range(1, settings.repeat + 1))) for stop in settings.auto_exposure_stops),
@@ -249,16 +251,12 @@ def build_measurement_execution_plan(
                 tuple(_polarity_channel_steps(recipe)),
             )
         )
-    steps.append(
-        ExecutionStep("channels", "Channels", tuple(_matrix_channel_steps(recipe)))
-    )
-    if recipe.el_matrix.dark_frame_enabled and (recipe.el_matrix.enabled or recipe.pl.modes()):
+    if recipe.el_matrix.dark_frame_enabled and recipe.el_matrix.enabled and recipe.el_matrix.exposure_mode == "manual":
         steps.append(ExecutionStep(
-            "auto_dark_frame", tr("recipe.shared_dark_after"),
-            (tuple(_shared_dark_steps(recipe)) if recipe.el_matrix.enabled
-             and recipe.el_matrix.exposure_mode == "manual" and not recipe.pl.modes()
-             else (_leaf("matched_dark", tr("recipe.ae_dark_match")),)),
+            "dark_frame", tr("plan.shared_dark_frame"), tuple(_shared_dark_steps(recipe)),
+            details={"timing": "before_light_captures", "stabilization_s": recipe.el_matrix.shared_dark_stabilization_s},
         ))
+    steps.append(ExecutionStep("channels", "Channels", tuple(_matrix_channel_steps(recipe))))
     steps.append(
         ExecutionStep(
             "output",

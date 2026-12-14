@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from time import monotonic
 from .el_matrix_plan import MatrixCapture
-from .recipe_ae_stops import baseline_range_us, bracket_exposures_us
+from .recipe_capture_profiles import resolve_capture_profiles
 
 
 class PLRunnerMixin:
@@ -39,19 +39,24 @@ class PLRunnerMixin:
                 self._eta.begin_fixed(settings.auto_timeout_s)
                 result = self.hardware.auto_exposure(settings, self.check_cancel)
                 self.check_cancel()
-                gain, baseline = int(result["gain_percent"]), int(result["exposure_us"])
-                minimum, maximum = baseline_range_us(settings.auto_exposure_stops, settings.auto_max_exposure_ms)
-                if (not minimum <= baseline <= maximum or gain < 100
-                        or (settings.auto_gain_mode == "fixed" and gain != settings.auto_gain_percent)):
-                    raise RuntimeError(f"{mode} AE returned invalid Exposure/Gain")
-                bracket = bracket_exposures_us(baseline, settings.auto_exposure_stops)
-                profiles = tuple((gain, value / 1000) for value in bracket)
-                condition_metadata = {
-                    profile: {**result["metadata"], "RecipeAEBaselineExposureUs": baseline, "RecipeAEStop": stop}
-                    for profile, stop in zip(profiles, settings.auto_exposure_stops)}
+                bracket, profiles, condition_metadata = resolve_capture_profiles(settings, result)
                 self._auto_dark_profiles.update(condition_metadata)
                 self._eta.finish_fixed()
                 self._eta.resolve_auto_exposure(sum(bracket) / 1_000_000, condition_metadata, settings)
+                if self._ensure_dark_profiles(profiles, settings.repeat, source_mode=mode, channel=channel):
+                    # Preserve the documented light-first sequence, including
+                    # SC-only, after acquiring a newly resolved Dark profile.
+                    self.check_cancel()
+                    self.hardware.start_pl_light(pl, self.check_cancel)
+                    self._output_started = monotonic()
+                    self._eta.begin_fixed(pl.light_stabilization_s)
+                    interruptible_wait(pl.light_stabilization_s, self.check_cancel)
+                    self._eta.finish_fixed()
+                    self.hardware.prepare_pl_mode(channel.channel, mode, pl, self.check_cancel)
+                    self._eta.begin_fixed(pl.circuit_stabilization_s + self.plan.matrix.estimated_routing_transition_s)
+                    interruptible_wait(pl.circuit_stabilization_s, self.check_cancel)
+                    self._eta.finish_fixed()
+                    self.hardware.verify_pl_state(channel.channel, mode, pl, self.check_cancel)
                 for profile in profiles:
                     self._active_ae_metadata = condition_metadata[profile]
                     for repeat in range(1, settings.repeat + 1):

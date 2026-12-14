@@ -58,7 +58,7 @@ class ErrorBundleTests(unittest.TestCase):
             self.assertEqual("test-event", metadata["event_id"])
             self.assertEqual("[REDACTED]", metadata["context"]["api_key"])
             self.assertEqual(b"png-bytes", archive.read("screenshot.png"))
-            self.assertEqual(b"at the error", archive.read("logs/at_error.log"))
+            self.assertEqual(b"at the error", archive.read("event/at_error.log"))
             self.assertNotIn(b"log-secret", archive.read("logs/luminescence_system.log"))
             self.assertNotIn(b"diagnostic-secret", archive.read("diagnostics.txt"))
             self.assertNotIn("logs/old.zip", archive.namelist())
@@ -96,6 +96,7 @@ class ErrorBundleTests(unittest.TestCase):
     def test_log_limits_keep_tail_and_disclose_omissions_in_inventory(self):
         (self.logs / "first.log").write_text("old\n" + "new line\n" * 50)
         (self.logs / "second.log").write_text("another")
+        os.utime(self.logs / "first.log", (2000000000, 2000000000))
         with patch("core.error_report_bundle.MAX_LOG_FILE", 40), patch("core.error_report_bundle.MAX_LOG_FILES", 1):
             files, inventory = collect_logs(self.logs)
         self.assertEqual(1, len(files))
@@ -177,7 +178,7 @@ class ErrorReportGuiTests(unittest.TestCase):
         QThreadPool.globalInstance().waitForDone(10000)
         self.app.processEvents()
         logging.getLogger().removeHandler(self.controller.log_buffer)
-        for dialog in self.controller.dialogs.values():
+        for dialog in list(self.controller.dialogs.values()):
             dialog.close()
         self.window.close()
         self.window.deleteLater()
@@ -246,6 +247,7 @@ class ErrorReportGuiTests(unittest.TestCase):
         self.wait_task(dialog)
         first = dialog.attachment
         dialog.include_screenshot.setChecked(False)
+        self.assertFalse(first.exists())
         self.assertIsNone(dialog.attachment)
         self.assertFalse(dialog.buttons["copy_attachment"].isEnabled())
         dialog.prepare_bundle()
@@ -254,6 +256,11 @@ class ErrorReportGuiTests(unittest.TestCase):
         with zipfile.ZipFile(dialog.attachment) as archive:
             self.assertNotIn("screenshot.png", archive.namelist())
             self.assertEqual("excluded_by_user", json.loads(archive.read("report.json"))["screenshot_status"])
+
+    def test_closed_report_is_removed_from_controller(self):
+        event, dialog = self.dialog()
+        dialog.close()
+        self.assertNotIn(event.event_id, self.controller.dialogs)
 
     def test_open_mail_requires_recipient_and_never_claims_sent_or_attached(self):
         _, dialog = self.dialog()

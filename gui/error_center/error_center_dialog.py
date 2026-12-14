@@ -109,7 +109,8 @@ class ErrorCenterDialog(QDialog):
         self.severity_combo.currentIndexChanged.connect(lambda _index: self.proxy.set_filters(severity=str(self.severity_combo.currentData() or "")))
         self.error_table.selectionModel().currentRowChanged.connect(self._on_code_selected)
         self.history_table.currentCellChanged.connect(self._on_history_selected)
-        reporter.history_changed.connect(self.refresh_history)
+        self._history_dirty = True
+        reporter.history_changed.connect(self._history_changed)
         i18n.language_changed.connect(self._retranslate)
         self._populate_filters()
         self._retranslate()
@@ -171,6 +172,7 @@ class ErrorCenterDialog(QDialog):
             self._report_opener(self._selected_event)
 
     def refresh_history(self) -> None:
+        self._history_dirty = False
         history = self.reporter.history()
         self.history_table.blockSignals(True)
         if self._selected_event is not None and not any(
@@ -187,6 +189,16 @@ class ErrorCenterDialog(QDialog):
                 self.history_table.selectRow(row)
         self.history_table.blockSignals(False)
         self.history_details.setPlainText(self._selected_event.operator_summary if self._selected_event else "")
+
+    def _history_changed(self) -> None:
+        self._history_dirty = True
+        if self.isVisible():
+            self.refresh_history()
+
+    def showEvent(self, event) -> None:
+        if self._history_dirty:
+            self.refresh_history()
+        super().showEvent(event)
 
     def open_code(self, code: str) -> bool:
         self.tabs.setCurrentWidget(self.codes_page)

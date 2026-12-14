@@ -199,9 +199,8 @@ class PolaritySettingsDialog(QDialog):
                 context={"operation": "validate_polarity_settings", "actual": errors},
             )
             return
-        self.store.settings = value
         try:
-            self.store.save()
+            self.store.save(value)
         except Exception as exc:
             report_error(
                 self,

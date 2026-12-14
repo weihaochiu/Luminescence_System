@@ -53,6 +53,7 @@ class ErrorCenterTests(unittest.TestCase):
         self.assertEqual("MEAS-202", self.dialog.detail_panel.code_value.text())
 
     def test_session_history_refresh_and_selection(self) -> None:
+        self.dialog.show()
         self.reporter.report("CAM-203", present=False)
         self.reporter.report("FILE-201", present=False)
         self.assertEqual(2, self.dialog.history_table.rowCount())
@@ -66,6 +67,7 @@ class ErrorCenterTests(unittest.TestCase):
         self.assertEqual("Error Codes & Troubleshooting", self.dialog.windowTitle())
 
     def test_history_preserves_exact_event_evidence_across_refresh_and_language(self) -> None:
+        self.dialog.show()
         first = self.reporter.report("MEAS-101", present=False, context={"actual": ["disk shortfall 111 GiB"]})
         self.dialog._on_history_selected(0, 0, -1, -1)
         self.reporter.report("MEAS-101", present=False, context={"actual": "missing sample ID"})

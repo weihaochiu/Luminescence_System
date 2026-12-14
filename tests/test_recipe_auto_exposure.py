@@ -36,6 +36,7 @@ def auto_recipe() -> Recipe:
     recipe = Recipe()
     recipe.polarity.enabled = False
     recipe.dark_iv.enabled = False
+    recipe.el_matrix.shared_dark_stabilization_s = 0
     recipe.el_matrix.current_density_ma_cm2 = [2, 4]
     recipe.el_matrix.exposure_mode = "auto"
     recipe.el_matrix.repeat = 2
@@ -217,10 +218,10 @@ class RecipeAutoExposureTests(unittest.TestCase):
                 setattr(recipe.el_matrix, field, value)
                 self.assertTrue(recipe.validate())
 
-    def test_execution_plan_places_matched_dark_after_el(self):
+    def test_execution_plan_places_matched_dark_before_formal_el(self):
         recipe = auto_recipe()
         plan = build_measurement_execution_plan(recipe)
-        self.assertEqual(("initialize", "channels", "auto_dark_frame", "output", "safe_shutdown"), plan.keys)
+        self.assertEqual(("initialize", "channels", "output", "safe_shutdown"), plan.keys)
         steps = plan.to_dict()["steps"][1]["children"][0]["children"][0]["children"]
         self.assertEqual("auto_exposure", steps[0]["children"][0]["key"])
 
@@ -395,8 +396,16 @@ class RecipeAutoExposureTests(unittest.TestCase):
         controller = self.make_controller()
         try:
             def converge(c):
+                import numpy as np
+                from PySide6.QtGui import QImage
                 c._camera.exposure_us, c._camera.gain = 500000, 200
                 c._handle_sdk_event(nncam.NNCAM_EVENT_AUTOEXPO_CONV)
+                c._sensor_bit_depth, c._raw_value_alignment = 12, "right"
+                c._frame_sequence = 1
+                c._scientific_frame_validated = True
+                c._frame_capture_metadata[1] = {"FrameExposureGainMetadataValid": True,
+                    "FrameExposureUs": 500000, "FrameGainPercent": 200, "FrameTimestampUs": 1000}
+                c.scientific_frame_ready.emit(np.full((3, 4), 2048, np.uint16), QImage(), 1)
             results, failures = self.run_bridge(controller, asdict(auto_recipe().el_matrix), converge)
             self.assertEqual([], failures)
             self.assertEqual((500000, 200), (results[0]["exposure_us"], results[0]["gain_percent"]))
@@ -457,7 +466,7 @@ class RecipeAutoExposureTests(unittest.TestCase):
         controller = self.make_controller()
         try:
             results, failures = self.run_bridge(controller, asdict(auto_recipe().el_matrix),
-                lambda c: c.error_occurred.emit("camera link failed"))
+                lambda c: c.hardware_error_occurred.emit("camera link failed"))
             self.assertEqual([], results)
             self.assertIn("camera link failed", str(failures[0]))
         finally:
@@ -473,7 +482,7 @@ class RecipeAutoExposureTests(unittest.TestCase):
         finally:
             controller._camera = None
 
-    def test_runner_freezes_repeats_and_captures_matched_dark_after_el(self):
+    def test_runner_freezes_repeats_and_captures_matched_dark_before_each_new_profile(self):
         recipe, hardware = auto_recipe(), AutoHardware()
         progress = []
         with tempfile.TemporaryDirectory() as directory:
@@ -483,13 +492,12 @@ class RecipeAutoExposureTests(unittest.TestCase):
             self.assertTrue(result["safe_shutdown"]["ok"])
             self.assertEqual(8, result["captures"])
             captures = [event for event in hardware.events if isinstance(event, tuple) and event[0] == "capture"]
-            self.assertEqual([("capture", 500, 200)] * 2 + [("capture", 250, 300)] * 2
-                             + [("capture", 500, 200)] * 2 + [("capture", 250, 300)] * 2, captures)
+            self.assertEqual([("capture", 500, 200)] * 4 + [("capture", 250, 300)] * 4, captures)
             self.assertGreater(hardware.events.index("prepare_dark"), hardware.events.index(("ae", "auto")))
             with (runner.run_directory / "measurement_manifest.csv").open(encoding="utf-8-sig", newline="") as stream:
                 rows = list(csv.DictReader(stream))
-            self.assertEqual(["EL"] * 4 + ["DARK"] * 4, [row["MeasurementType"] for row in rows])
-            self.assertTrue(all(row["RecipeExposureMode"] == "auto" for row in rows))
+            self.assertEqual((["DARK"] * 2 + ["EL"] * 2) * 2, [row["MeasurementType"] for row in rows])
+            self.assertTrue(all(row["RecipeExposureMode"] == ("manual" if row["MeasurementType"] == "DARK" else "auto") for row in rows))
             self.assertTrue(all(None not in row for row in rows))
             self.assertEqual(8, progress[-1].total)
 

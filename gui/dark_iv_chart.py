@@ -39,7 +39,7 @@ def device_voltage_v(row: Mapping[str, Any]) -> float | None:
     factor = _finite(row.get("PolarityFactor"))
     if measured is not None and factor in (-1.0, 1.0):
         return measured * factor
-    return _finite(row.get("SetVoltageV"))
+    return None
 
 
 def current_magnitude_a(row: Mapping[str, Any]) -> float | None:

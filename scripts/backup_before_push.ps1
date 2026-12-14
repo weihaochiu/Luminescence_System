@@ -19,6 +19,11 @@ if (-not (Test-Path $backupDir)) {
 
 $timestamp = Get-Date -Format "yyyyMMddHHmm"
 $backupFile = Join-Path $backupDir "backup_$timestamp.zip"
+$sequence = 0
+while (Test-Path -LiteralPath $backupFile) {
+    $sequence += 1
+    $backupFile = Join-Path $backupDir ("backup_{0}_{1:D2}.zip" -f $timestamp, $sequence)
+}
 
 Write-Host "Creating backup from origin/main..."
 
@@ -44,6 +49,9 @@ $backupFiles = @(Get-ChildItem -Path $backupDir -Filter "backup_*.zip" -File |
 $oldBackups = @($backupFiles | Select-Object -Skip 10)
 
 foreach ($oldBackup in $oldBackups) {
+    if ((Split-Path -Parent $oldBackup.FullName) -ne (Get-Item -LiteralPath $backupDir).FullName) {
+        throw "Backup rotation target is outside the backup directory."
+    }
     Write-Host "Removing old backup: $($oldBackup.FullName)"
     Remove-Item -LiteralPath $oldBackup.FullName -Force
 }

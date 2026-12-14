@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import tempfile
 import csv
 import json
@@ -141,6 +141,7 @@ class _FakeHardware:
                 "BitDepth": 12, "SensorBitDepth": 12, "ContainerBitDepth": 16,
                 "ContainerDtype": "uint16", "Channels": 1,
                 "RawValueAlignment": "right",
+                "ExposureUsedUs": int(exposure * 1000), "GainReadback": gain,
             },
             np.full((3, 4), 1024, dtype=np.uint16),
         )
@@ -352,6 +353,7 @@ def _small_recipe(channel_count: int = 2) -> Recipe:
     recipe.el_matrix.estimated_capture_overhead_s = 0
     recipe.el_matrix.estimated_polarity_duration_s = 0
     recipe.el_matrix.estimated_routing_transition_s = 0
+    recipe.el_matrix.shared_dark_stabilization_s = 0
     recipe.el_matrix.estimated_shared_dark_overhead_s = 0
     recipe.dark_iv.dark_stabilization_s = 0
     recipe.dark_iv.start_v = 0
@@ -624,6 +626,10 @@ class ELMatrixRecipeAndPlanTests(unittest.TestCase):
 
 
 class ELMatrixRunnerTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = ensure_qapplication()
+
     def test_missing_frame_exposure_persists_readback_and_normalizes_by_it(self):
         recipe = _small_recipe(1)
         recipe.el_matrix.exposures_ms = [500]
@@ -750,20 +756,20 @@ class ELMatrixRunnerTests(unittest.TestCase):
                     is_cancel_requested=lambda: False,
                 ).run()
                 run_directory = Path(result["output_directory"])
-                with next(run_directory.rglob("dark_iv.csv")).open(
+                with next(iter(sorted(run_directory.rglob("dark_iv.csv")))).open(
                     "r", newline="", encoding="utf-8-sig"
                 ) as stream:
                     rows = list(csv.DictReader(stream))
                 dark_metadata = json.loads(
-                    next(run_directory.rglob("dark_iv.json")).read_text(
+                    next(iter(sorted(run_directory.rglob("dark_iv.json")))).read_text(
                         encoding="utf-8"
                     )
                 )
                 self.assertEqual(
-                    sha256_file(next(run_directory.rglob("dark_iv.csv"))),
+                    sha256_file(next(iter(sorted(run_directory.rglob("dark_iv.csv"))))),
                     dark_metadata["CsvSha256"],
                 )
-                png_path = next(run_directory.rglob("dark_iv.png"))
+                png_path = next(iter(sorted(run_directory.rglob("dark_iv.png"))))
                 self.assertGreater(png_path.stat().st_size, 0)
                 self.assertEqual(
                     sha256_file(png_path), dark_metadata["PlotPngSha256"]
@@ -1093,7 +1099,7 @@ class ELMatrixRunnerTests(unittest.TestCase):
             self.assertIn("Sample/A", manifest)
             self.assertIn("Sample B", manifest)
             current_metadata = json.loads(
-                next(run_directory.rglob("*_J2_*.json")).read_text(encoding="utf-8")
+                next(iter(sorted(run_directory.rglob("*_J2_*.json")))).read_text(encoding="utf-8")
             )
             self.assertEqual("current_density", current_metadata["OutputMode"])
             self.assertEqual(2.0, current_metadata["SetCurrentDensityMaCm2"])
@@ -1145,7 +1151,7 @@ class ELMatrixRunnerTests(unittest.TestCase):
                 is_cancel_requested=lambda: False,
             ).run()
             run_directory = Path(result["output_directory"])
-            voltage_json = next(run_directory.rglob("*_V0.8_*.json"))
+            voltage_json = next(iter(sorted(run_directory.rglob("*_V0.8_*.json"))))
             self.assertTrue(any(run_directory.rglob("*_V1.0_*.json")))
             metadata = json.loads(voltage_json.read_text(encoding="utf-8"))
             manifest = (run_directory / "measurement_manifest.csv").read_text(
@@ -1276,6 +1282,8 @@ class ELMatrixRunnerTests(unittest.TestCase):
         self.assertTrue(hardware.safe)
 
     def test_relay_smu_save_and_cancel_failures_all_use_safe_shutdown(self) -> None:
+        from gui.measurement_worker import MeasurementCancelled
+
         recipe = _small_recipe(1)
         for stage in ("relay", "smu", "save", "cancel"):
             hardware = _FakeHardware()
@@ -1288,20 +1296,25 @@ class ELMatrixRunnerTests(unittest.TestCase):
                 nonlocal cancel_calls
                 cancel_calls += 1
                 return stage == "cancel" and cancel_calls > 2
-            target = "gui.el_matrix_runner.save_matrix_capture" if stage == "save" else "builtins.id"
-            replacement = (
-                lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("save failed"))
-                if stage == "save" else id
+            failure_context = (
+                patch("gui.el_matrix_runner.save_matrix_capture", side_effect=RuntimeError("save failed"))
+                if stage == "save" else nullcontext()
             )
             with self.subTest(stage=stage), tempfile.TemporaryDirectory() as directory:
-                with patch(target, replacement):
-                    with self.assertRaises(Exception):
-                        ELMatrixRunner(
-                            recipe, hardware, directory,
-                            report_progress=lambda _item: None,
-                            is_cancel_requested=cancelled,
-                        ).run()
+                with failure_context:
+                    runner = ELMatrixRunner(
+                        recipe, hardware, directory,
+                        report_progress=lambda _item: None,
+                        is_cancel_requested=cancelled,
+                    )
+                    expected = (self.assertRaises(MeasurementCancelled) if stage == "cancel"
+                                else self.assertRaisesRegex(RuntimeError, f"{stage} failed"))
+                    with expected:
+                        runner.run()
                 self.assertTrue(hardware.safe)
+                if stage != "cancel":
+                    failure = json.loads((runner.run_directory / "measurement_failure.json").read_text(encoding="utf-8"))
+                    self.assertEqual(f"{stage} failed", failure["error"])
 
     def test_safe_shutdown_failure_cannot_report_completion(self) -> None:
         recipe = _small_recipe(1)

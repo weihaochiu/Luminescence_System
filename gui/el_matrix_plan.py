@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Pure EL Matrix planning, ordering, capture counts, and ETA calculations."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Iterable, Iterator
 
@@ -57,7 +57,7 @@ class MatrixEstimate:
 
 
 class ELMatrixPlan:
-    """Immutable logical plan. Dark is deliberately outside the channel loop."""
+    """Logical plan with reusable Dark profiles acquired before formal captures."""
 
     def __init__(
         self,
@@ -192,6 +192,22 @@ class ELMatrixPlan:
         }
 
     def estimate(self, now: datetime | None = None) -> MatrixEstimate:
+        result = self._estimate(now)
+        if not self.matrix.dark_frame_enabled or not result.shared_dark_captures:
+            return result
+        el_auto = len(self.channels) * len(self.electrical_setpoints) if self.matrix.enabled and self.matrix.exposure_mode == "auto" else 0
+        pl_auto = len(self.channels) * len(self.recipe.pl.modes())
+        manual = int(self.matrix.enabled and self.matrix.exposure_mode == "manual")
+        batches = manual + el_auto + pl_auto
+        extra = (batches * self.matrix.shared_dark_stabilization_s
+                 + max(0, batches - 1) * self.matrix.estimated_shared_dark_overhead_s
+                 + el_auto * (self.matrix.estimated_routing_transition_s + self.matrix.stabilization_ms / 1000)
+                 + pl_auto * (self.matrix.estimated_routing_transition_s + self.recipe.pl.light_stabilization_s
+                              + self.recipe.pl.circuit_stabilization_s))
+        return replace(result, total_time_s=result.total_time_s + extra,
+                       estimated_finish=result.estimated_finish + timedelta(seconds=extra))
+
+    def _estimate(self, now: datetime | None = None) -> MatrixEstimate:
         now = now or datetime.now().astimezone()
         if self.mixed:
             return self._combined_estimate(now)
@@ -294,6 +310,31 @@ class ELMatrixPlan:
         estimate = self.estimate()
         overall = 0
         applicable = ", ".join(channel.channel for channel in self.channels)
+        if self.matrix.dark_frame_enabled:
+            dark_index = 0
+            for (gain, exposure), repeats in self.resolved_dark_profiles.items():
+                for repeat_index in range(1, repeats + 1):
+                    overall += 1
+                    dark_index += 1
+                    yield MatrixCapture(
+                        measurement_type="DARK",
+                        channel="SHARED",
+                        sample_id=applicable,
+                        area_cm2=None,
+                        output_mode=None,
+                        current_density_ma_cm2=None,
+                        commanded_voltage_v=None,
+                        commanded_physical_current_a=None,
+                        commanded_physical_voltage_v=None,
+                        gain_percent=int(gain),
+                        exposure_ms=float(exposure),
+                        repeat_index=repeat_index,
+                        repeat_total=repeats,
+                        channel_capture_index=dark_index,
+                        channel_capture_total=estimate.shared_dark_captures,
+                        overall_index=overall,
+                        overall_total=estimate.overall_captures,
+                    )
         for channel_index, channel in enumerate(self.channels, start=1):
             channel_capture_index = 0
             for setpoint in self.electrical_setpoints:
@@ -331,31 +372,6 @@ class ELMatrixPlan:
                                 overall_index=overall,
                                 overall_total=estimate.overall_captures,
                             )
-        if self.matrix.dark_frame_enabled:
-            dark_index = 0
-            for (gain, exposure), repeats in self.resolved_dark_profiles.items():
-                for repeat_index in range(1, repeats + 1):
-                    overall += 1
-                    dark_index += 1
-                    yield MatrixCapture(
-                        measurement_type="DARK",
-                        channel="SHARED",
-                        sample_id=applicable,
-                        area_cm2=None,
-                        output_mode=None,
-                        current_density_ma_cm2=None,
-                        commanded_voltage_v=None,
-                        commanded_physical_current_a=None,
-                        commanded_physical_voltage_v=None,
-                        gain_percent=int(gain),
-                        exposure_ms=float(exposure),
-                        repeat_index=repeat_index,
-                        repeat_total=repeats,
-                        channel_capture_index=dark_index,
-                        channel_capture_total=estimate.shared_dark_captures,
-                        overall_index=overall,
-                        overall_total=estimate.overall_captures,
-                    )
 
     def exposure_sequence_after(self, completed: int) -> Iterable[float]:
         if self.mixed:

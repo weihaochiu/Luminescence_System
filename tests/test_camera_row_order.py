@@ -81,7 +81,7 @@ class CameraRowOrderTests(unittest.TestCase):
         try:
             self.assertFalse(controller.is_open)
             self.assertIn("NNCAM_OPTION_UPSIDE_DOWN=0", errors[0])
-            self.assertEqual([], camera.stream_events)
+            self.assertFalse(any(event[0] == "start" for event in camera.stream_events))
         finally:
             controller.close_camera()
 
@@ -91,7 +91,7 @@ class CameraRowOrderTests(unittest.TestCase):
         try:
             self.assertFalse(controller.is_open)
             self.assertIn("Top-down rows requested 0, read back 1", errors[0])
-            self.assertEqual([], camera.stream_events)
+            self.assertFalse(any(event[0] == "start" for event in camera.stream_events))
         finally:
             controller.close_camera()
 
@@ -102,11 +102,11 @@ class CameraRowOrderTests(unittest.TestCase):
             self.assertTrue(controller.is_open, errors)
             controller._scientific_frame_validated = True
             camera.option_values[nncam.NNCAM_OPTION_UPSIDE_DOWN] = 1
-            previous_starts = len(camera.stream_events)
+            previous_starts = [event for event in camera.stream_events if event[0] == "start"]
             with self.assertRaisesRegex(CameraStartupError, "Top-down rows"):
                 controller._start_stream()
             self.assertFalse(controller._scientific_frame_validated)
-            self.assertEqual(previous_starts, len(camera.stream_events))
+            self.assertEqual(previous_starts, [event for event in camera.stream_events if event[0] == "start"])
         finally:
             controller.close_camera()
 

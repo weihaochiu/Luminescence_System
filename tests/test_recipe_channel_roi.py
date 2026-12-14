@@ -350,7 +350,7 @@ class RecipeROIRunnerTests(unittest.TestCase):
             self.assertEqual("completed", status["status"])
             for path in directory.rglob("*_pixels_dark_corrected.csv"):
                 with path.open(encoding="utf-8-sig", newline="") as stream:
-                    values = [float(row["DarkCorrectedDN"]) for row in csv.DictReader(stream)]
+                    values = [float(row["DarkCorrectedContainerDN"]) for row in csv.DictReader(stream)]
                 self.assertEqual([100.0] * 4, values)
 
     def test_auto_exposure_switches_exact_roi_before_each_channel(self):
@@ -363,7 +363,7 @@ class RecipeROIRunnerTests(unittest.TestCase):
             PixelCSVPostprocessor(directory, result["safe_shutdown"]).run()
             for path in directory.rglob("*_pixels_dark_corrected.csv"):
                 with path.open(encoding="utf-8-sig", newline="") as stream:
-                    values = [float(row["DarkCorrectedDN"]) for row in csv.DictReader(stream)]
+                    values = [float(row["DarkCorrectedContainerDN"]) for row in csv.DictReader(stream)]
                 self.assertEqual([100.0] * 4, values)
 
     def test_failed_roi_stops_before_channel_output_and_shuts_down(self):

@@ -190,6 +190,14 @@ class SMUReadback:
     compliance_tripped: bool | None
 
 
+class SMUComplianceError(SMUInterlockError):
+    """Preserve the final physical reading after immediately requesting safe OFF."""
+
+    def __init__(self, message: str, readback: SMUReadback) -> None:
+        super().__init__(message)
+        self.readback = readback
+
+
 @dataclass(frozen=True)
 class ManualPolarityResult:
     state: PolarityState
@@ -242,6 +250,8 @@ class SMUControlManager(QObject):
         self._last_shutdown_ok: bool | None = None
         self._fault_latched = False
         self._emergency_latch = Event()
+        self._emergency_shutdown_done = Event()
+        self._emergency_shutdown_done.set()
         self._recipe_cancel_latch = Event()
         self._manual_cancel_latch = Event()
         self._manual_generation = 0
@@ -839,13 +849,12 @@ class SMUControlManager(QObject):
                     }
                 self.manual_polarity_changed.emit(result)
                 LOG.info(
-                    "MANUAL_SMU POLARITY JSC_A=%+.9g JSC_MA_CM2=%+.9g VOC_V=%+.9g result=%s factor=%s snapshot=%s",
+                    "MANUAL_SMU POLARITY JSC_A=%+.9g JSC_MA_CM2=%+.9g VOC_V=%+.9g result=%s factor=%s; see POLARITY_DECISION",
                     result.jsc_current_a,
                     measured.jsc_ma_cm2.representative,
                     result.voc_v,
                     result.state.value,
                     result.factor,
-                    measured.to_dict(),
                 )
                 if result.factor is None:
                     message_key, message_args = measured.failure_translation()
@@ -1419,11 +1428,13 @@ class SMUControlManager(QObject):
             voltage = float(driver.measure_voltage())
             current = float(driver.measure_current())
             compliance = driver.query_compliance_tripped(mode)
+        reading = SMUReadback(voltage, current, voltage * current, True, compliance)
         if compliance:
             message = tr("smu.error_compliance_detected")
+            self.safe_shutdown(SMUOwnership.RECIPE, reason="recipe compliance trip")
             self._emit_error_event(SMUErrorKind.COMPLIANCE_ACTIVE, message)
-            raise SMUInterlockError(message)
-        return SMUReadback(voltage, current, voltage * current, True, compliance)
+            raise SMUComplianceError(message, reading)
+        return reading
 
     def recipe_polarity_measurement(
         self,
@@ -1464,10 +1475,9 @@ class SMUControlManager(QObject):
         check_cancel()
         self._raise_if_output_blocked(SMUOwnership.RECIPE)
         if result.factor is None:
-            raise SMUInterlockError(
-                "Invalid polarity measurement: "
-                + (result.failure_reason or "Jsc/Voc did not identify a safe polarity")
-            )
+            key, args = result.failure_translation()
+            raise PolarityMeasurementError(tr(key, **args), result=result,
+                                           user_message_key=key, user_message_args=args)
         with self._lock:
             self.polarity.set_confirmed_factor(result.factor)
             self._output_enabled = False
@@ -1497,14 +1507,27 @@ class SMUControlManager(QObject):
         reused = session.selection is not None
         if selector is None and not reused:
             return result
+        if owner is SMUOwnership.MANUAL:
+            result = replace(result, wiring_measurement_scope_allowed=False)
+        cancellation_logged = False
+
+        def record_cancel() -> None:
+            nonlocal cancellation_logged
+            if not cancellation_logged:
+                self._log_polarity_decision(result, channel, owner, decision_status="CANCELLED")
+                cancellation_logged = True
 
         def check_active() -> None:
-            check_cancel()
-            self._raise_if_output_blocked(owner)
-            with self._lock:
-                self._ensure_normal_output_allowed_locked()
-                if self._ownership is not owner:
-                    raise _SMUEmergencyAbort("Polarity wiring selection no longer owns SMU")
+            try:
+                check_cancel()
+                self._raise_if_output_blocked(owner)
+                with self._lock:
+                    self._ensure_normal_output_allowed_locked()
+                    if self._ownership is not owner:
+                        raise _SMUEmergencyAbort("Polarity wiring selection no longer owns SMU")
+            except Exception:
+                record_cancel()
+                raise
 
         def verify_off() -> None:
             check_active()
@@ -1516,18 +1539,25 @@ class SMUControlManager(QObject):
 
         verify_off()
         light_off()
-        selection = session.selection if reused else selector(result, channel, check_active)
+        try:
+            selection = session.selection if reused else selector(result, channel, check_active)
+        except Exception:
+            record_cancel()
+            raise
         check_active()
         if selection is None:
+            record_cancel()
             if owner is SMUOwnership.RECIPE:
                 from .measurement_worker import MeasurementCancelled
                 raise MeasurementCancelled()
             raise _SMUEmergencyAbort("Polarity wiring selection cancelled")
-        from .polarity_wiring import WIRING_CHOICES, WIRING_GROUPS, WiringGroup
+        from .polarity_wiring import WIRING_CHOICES, WIRING_GROUPS
         if isinstance(selection, str):
             selection = WiringSelection(selection)
         if not isinstance(selection, WiringSelection) or selection.scope not in ("CHANNEL", "MEASUREMENT"):
             raise SMUInterlockError("Unknown polarity wiring scope")
+        if owner is SMUOwnership.MANUAL:
+            selection = WiringSelection(selection.wiring, "CHANNEL")
         # Keep old individual-diagram keys readable in existing snapshots.
         choice = next((item for item in (*WIRING_GROUPS, *WIRING_CHOICES)
                        if item.key == selection.wiring), None)
@@ -1554,25 +1584,15 @@ class SMUControlManager(QObject):
             session.selection = selection
             session.origin_channel = origin_channel
             session.confirmed_at = confirmed_at
-        LOG.info("POLARITY_MANUAL_WIRING channel=%s result=%s", channel, resolved.to_dict())
-        wiring = {
-            "structure": None if isinstance(choice, WiringGroup) else choice.structure,
-            "red_contact": choice.red_layer,
-            "black_contact": choice.black_layer,
-        }
-        if isinstance(choice, WiringGroup):
-            wiring.update({
-                "group": choice.key,
-                "diagrams": [index + 1 for index in choice.diagram_indices],
-                "structures": [WIRING_CHOICES[index].structure for index in choice.diagram_indices],
-            })
+        from .polarity_measurement import wiring_details
+        wiring = wiring_details(choice.key)
         self._log_polarity_decision(resolved, channel, owner, wiring=wiring)
         return resolved
 
     @staticmethod
     def _log_polarity_decision(
         result: PolarityMeasurementResult, channel: str, owner: SMUOwnership,
-        *, wiring: dict[str, Any] | None = None,
+        *, wiring: dict[str, Any] | None = None, decision_status: str | None = None,
     ) -> None:
         """One searchable file-log format for every automatic/manual decision.
 
@@ -1585,7 +1605,7 @@ class SMUControlManager(QObject):
             "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
             "workflow": owner.value,
             "channel": channel or None,
-            "decision_status": "CONFIRMED" if result.factor is not None else "UNDETERMINED",
+            "decision_status": decision_status or ("CONFIRMED" if result.factor is not None else "UNDETERMINED"),
             "forward_voltage_direction": direction,
             "forward_current_direction": direction,
             "wiring": wiring,
@@ -1829,6 +1849,7 @@ class SMUControlManager(QObject):
             ):
                 return True
         self._emergency_latch.set()
+        self._emergency_shutdown_done.clear()
         self._recipe_cancel_latch.set()
         self._manual_cancel_latch.set()
         with self._lock:
@@ -1837,6 +1858,7 @@ class SMUControlManager(QObject):
                 LOG.info("SMU_EMERGENCY safe: no SMU is connected")
                 self._emergency_latch.clear()
                 self._recipe_cancel_latch.clear()
+                self._emergency_shutdown_done.set()
                 return True
             self._ownership = SMUOwnership.EMERGENCY
             self._operation_state = SMUOperationState.EMERGENCY
@@ -1845,14 +1867,35 @@ class SMUControlManager(QObject):
         )
         self.ownership_changed.emit(SMUOwnership.EMERGENCY.value)
         self.operation_state_changed.emit(SMUOperationState.EMERGENCY.value)
-        return self._submit(
-            lambda: self.safe_shutdown(
-                SMUOwnership.EMERGENCY,
-                reason="emergency off",
-            ),
-            allow_busy=True,
-            operation_state=SMUOperationState.EMERGENCY,
-        )
+        def finish_emergency() -> None:
+            try:
+                self.safe_shutdown(SMUOwnership.EMERGENCY, reason="emergency off")
+            finally:
+                self._emergency_shutdown_done.set()
+
+        try:
+            submitted = self._submit(finish_emergency, allow_busy=True,
+                                     operation_state=SMUOperationState.EMERGENCY)
+        except Exception:
+            self._emergency_shutdown_done.set()
+            raise
+        if not submitted:
+            self._emergency_shutdown_done.set()
+        return submitted
+
+    def wait_for_emergency_shutdown(self, timeout_s: float = 30.0) -> bool:
+        """Worker-only wait; timeout never certifies an unverified output safe."""
+        if not self._emergency_shutdown_done.wait(timeout_s):
+            return False
+        with self._lock:
+            return (self._last_shutdown_ok is True and self._output_confirmed_off
+                    and self._output_state is SMUOutputState.OFF)
+
+    def presentation_snapshot(self) -> tuple:
+        """Read the control values together when a possibly stale signal arrives."""
+        with self._lock:
+            return (self._ownership, self._operation_state, self._output_enabled,
+                    self._output_state, self._output_confirmed_off)
 
     def request_readback(self) -> bool:
         with self._lock:

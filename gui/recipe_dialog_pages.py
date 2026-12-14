@@ -143,7 +143,6 @@ class RecipeDialogPagesMixin:
         self.dark_return_zero_check = QCheckBox(tr("recipe.return_zero_after"))
         self.dark_output_off_check = QCheckBox(tr("recipe.output_off_after"))
         self.dark_compliance_action_combo = QComboBox()
-        self.dark_compliance_action_combo.addItem(tr("recipe.confirm_then_continue"), "confirm")
         self.dark_compliance_action_combo.addItem(tr("recipe.abort_immediately"), "abort")
         dark_layout.addRow(self.dark_iv_enabled_check)
         dark_layout.addRow(tr("recipe.dark_stabilization"), self.dark_stable_spin)
@@ -156,9 +155,9 @@ class RecipeDialogPagesMixin:
         dark_layout.addRow(tr("smu.nplc"), self.dark_nplc_spin)
         dark_layout.addRow(tr("recipe.repeat"), self.dark_repeat_spin)
         dark_layout.addRow(tr("recipe.scan_interval"), self.dark_inter_delay_spin)
-        dark_layout.addRow(self.dark_return_zero_check)
-        dark_layout.addRow(self.dark_output_off_check)
-        dark_layout.addRow(tr("recipe.compliance_action"), self.dark_compliance_action_combo)
+        for control in (self.dark_return_zero_check, self.dark_output_off_check, self.dark_compliance_action_combo):
+            control.hide()
+        dark_layout.addRow(QLabel(tr("recipe.safe_stop_policy")))
         layout.addWidget(dark, 1)
         self.dark_parameter_widgets = (
             self.dark_stable_spin, self.dark_start_spin, self.dark_stop_spin,
@@ -345,6 +344,8 @@ class RecipeDialogPagesMixin:
         self.dark_frame_enabled_check = QCheckBox(tr("recipe.capture_dark_frame"))
         self.dark_frame_enabled_check.setChecked(True)
         form.addRow(self.dark_frame_enabled_check)
+        self.shared_dark_stabilization_spin = _double_spin(0, 3600, 1, " s", 3)
+        form.addRow(tr("recipe.shared_dark_stabilization"), self.shared_dark_stabilization_spin)
         self.resolution_combo = QComboBox()
         self.resolution_combo.addItem(tr("camera.full_resolution"), "full")
         self.output_tiff_check = QCheckBox(tr("file.tiff_scientific_master"))

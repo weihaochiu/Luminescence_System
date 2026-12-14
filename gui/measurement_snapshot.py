@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Mapping
+from .output_atomic import atomic_json
 
 
 def _now() -> str:
@@ -69,9 +70,7 @@ def build_measurement_snapshot(
 def save_measurement_snapshot(path: str | Path, snapshot: dict[str, Any]) -> Path:
     target = Path(path)
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_suffix(target.suffix + ".tmp")
-    temporary.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
+    atomic_json(target, snapshot)
     return target
 
 
@@ -142,7 +141,7 @@ def build_el_matrix_snapshot(
         "channels": [
             {
                 "channel": channel.channel,
-                "sample_id": sample_mapping.get(channel.channel, ""),
+                "sample_id": sample_mapping.get(channel.channel, channel.channel),
                 "area_cm2": channel.area_cm2,
             }
             for channel in recipe.enabled_channels()
@@ -169,3 +168,14 @@ def save_el_matrix_snapshot(path: str | Path, snapshot: Mapping[str, Any]) -> Pa
     if not verify_snapshot_hash(snapshot):
         raise ValueError("Measurement Snapshot SHA-256 verification failed")
     return save_measurement_snapshot(path, snapshot_payload(snapshot))
+
+
+def bind_run_directory(snapshot: Mapping[str, Any], directory: str | Path) -> Mapping[str, Any]:
+    if not verify_snapshot_hash(snapshot):
+        raise ValueError("Measurement Snapshot SHA-256 verification failed")
+    payload = snapshot_payload(snapshot)
+    payload["preflight_snapshot_sha256"] = payload["snapshot_sha256"]
+    payload["output_root"] = payload.get("output_directory", "")
+    payload["output_directory"] = str(Path(directory).resolve())
+    payload["snapshot_sha256"] = calculate_snapshot_hash(payload)
+    return _freeze(payload)

@@ -76,6 +76,7 @@ class CameraCaptureBridge(QObject):
         self._pending: _PendingCapture | None = None
         self._pending_ae: _PendingAutoExposure | None = None
         self._pending_roi: _PendingROI | None = None
+        self._maintenance_pending: Event | None = None
         self._token = 0
         self._fallback_sequence = 0
         self.configure_requested.connect(self._configure)
@@ -88,7 +89,9 @@ class CameraCaptureBridge(QObject):
         result_signal = getattr(controller, "auto_exposure_result", None)
         if result_signal is not None:
             result_signal.connect(self._on_auto_exposure_result)
-        for signal_name in ("camera_closed", "error_occurred"):
+        hardware_signal_name = ("hardware_error_occurred" if hasattr(controller, "hardware_error_occurred")
+                                else "error_occurred")
+        for signal_name in ("camera_closed", hardware_signal_name):
             signal = getattr(controller, signal_name, None)
             if signal is not None:
                 signal.connect(self._fail_auto_exposure)
@@ -119,7 +122,7 @@ class CameraCaptureBridge(QObject):
     ) -> CapturedFrame:
         settling_frame_count = max(0, int(settling_frames))
         with self._lock:
-            if self._pending is not None or self._pending_ae is not None or self._pending_roi is not None:
+            if self._maintenance_pending is not None or self._pending is not None or self._pending_ae is not None or self._pending_roi is not None:
                 raise RuntimeError("A camera capture request is already pending")
             self._token += 1
             baseline = int(getattr(self.controller, "frame_sequence", self._fallback_sequence))
@@ -179,7 +182,7 @@ class CameraCaptureBridge(QObject):
         check_cancel()
         pending = _PendingROI(tuple(roi), Event())
         with self._lock:
-            if self._pending is not None or self._pending_ae is not None or self._pending_roi is not None:
+            if self._maintenance_pending is not None or self._pending is not None or self._pending_ae is not None or self._pending_roi is not None:
                 raise RuntimeError("A camera request is already pending")
             self._pending_roi = pending
         deadline = monotonic() + timeout_s
@@ -218,7 +221,7 @@ class CameraCaptureBridge(QObject):
         check_cancel()
         pending = _PendingAutoExposure(dict(settings), Event(), {})
         with self._lock:
-            if self._pending is not None or self._pending_ae is not None or self._pending_roi is not None:
+            if self._maintenance_pending is not None or self._pending is not None or self._pending_ae is not None or self._pending_roi is not None:
                 raise RuntimeError("A camera request is already pending")
             self._pending_ae = pending
         deadline = monotonic() + float(settings["auto_timeout_s"])
@@ -258,6 +261,8 @@ class CameraCaptureBridge(QObject):
             pending.active = False
             completed, response = Event(), {}
             pending.state["failed"] = failure is not None
+            with self._lock:
+                self._maintenance_pending = completed
             self.auto_exposure_cleanup_requested.emit(pending, completed, response)
             try:
                 if not completed.wait(5.0):
@@ -314,8 +319,11 @@ class CameraCaptureBridge(QObject):
                     <= metadata["RecipeAEMaxExposureMs"] * 1000
                     or not metadata["RecipeAEMinGain"] <= gain <= metadata["RecipeAEMaxGain"]):
                 raise RuntimeError("Recipe AE result is outside verified limits")
-            metadata.update({"RecipeAEConverged": True, "RecipeAEStatus": "Converged"})
-            pending.result = {"exposure_us": exposure, "gain_percent": gain, "metadata": metadata}
+            pending.state["convergence_settings"] = (exposure, gain)
+            pending.state["convergence_minimum_sequence"] = self.controller.frame_sequence + 1
+            # An SDK event is not a measurement of the final frame's DN.
+            # Wait for a fresh frame with matching embedded settings.
+            return
         except Exception as exc:
             pending.exception = exc
             from .camera_recipe_ae import recipe_ae_failure_context
@@ -360,6 +368,9 @@ class CameraCaptureBridge(QObject):
             response["exception"] = exc
             response["error"] = str(exc)
         finally:
+            with self._lock:
+                if self._maintenance_pending is completed:
+                    self._maintenance_pending = None
             completed.set()
 
     def restore_state(self, state: dict[str, object], timeout_s: float = 5.0) -> None:
@@ -367,6 +378,11 @@ class CameraCaptureBridge(QObject):
 
         completed = Event()
         response: dict[str, Any] = {}
+        with self._lock:
+            if (self._maintenance_pending is not None or self._pending is not None
+                    or self._pending_ae is not None or self._pending_roi is not None):
+                raise RuntimeError("A camera request is already pending")
+            self._maintenance_pending = completed
         self.restore_requested.emit(dict(state), completed, response)
         if not completed.wait(max(0.1, float(timeout_s))):
             raise TimeoutError("Camera state restoration timed out")
@@ -376,6 +392,10 @@ class CameraCaptureBridge(QObject):
     def _request_trigger_cleanup(self, timeout_s: float = 5.0) -> None:
         completed = Event()
         response: dict[str, Any] = {}
+        with self._lock:
+            if self._maintenance_pending is not None:
+                raise RuntimeError("Camera cleanup is already pending")
+            self._maintenance_pending = completed
         self.cleanup_requested.emit(completed, response)
         if not completed.wait(max(0.1, float(timeout_s))):
             raise TimeoutError("Camera trigger-mode cleanup timed out")
@@ -395,6 +415,9 @@ class CameraCaptureBridge(QObject):
                 response["exception"] = exc
                 response["error"] = str(exc)
         finally:
+            with self._lock:
+                if self._maintenance_pending is completed:
+                    self._maintenance_pending = None
             if isinstance(completed, Event):
                 completed.set()
 
@@ -413,6 +436,9 @@ class CameraCaptureBridge(QObject):
                 response["exception"] = exc
                 response["error"] = str(exc)
         finally:
+            with self._lock:
+                if self._maintenance_pending is completed:
+                    self._maintenance_pending = None
             if isinstance(completed, Event):
                 completed.set()
 
@@ -445,7 +471,8 @@ class CameraCaptureBridge(QObject):
                 actual_gain = int(diagnostics["GainReadback"])
                 pending.capture_diagnostics = diagnostics
             else:
-                self.controller.set_manual_exposure(exposure_us, gain_percent)
+                configure = getattr(self.controller, "set_manual_exposure_verified", self.controller.set_manual_exposure)
+                configure(exposure_us, gain_percent)
                 setting_exposure, actual_gain = self.controller.current_exposure()
                 actual_exposure = setting_exposure
             if (
@@ -501,8 +528,17 @@ class CameraCaptureBridge(QObject):
         self, scientific_image: object, image: QImage, sequence: int
     ) -> None:
         if self._pending_ae is not None:
-            from .recipe_ae_fallback import observe_ae_frame
-            observe_ae_frame(self.controller, self._pending_ae, scientific_image, int(sequence))
+            from .recipe_ae_fallback import observe_ae_frame, converged_ae_frame_result
+            pending = self._pending_ae
+            try:
+                observe_ae_frame(self.controller, pending, scientific_image, int(sequence))
+                result = converged_ae_frame_result(self.controller, pending)
+                if result is not None:
+                    pending.result = result
+                    pending.event.set()
+            except Exception as exc:
+                pending.exception, pending.error = exc, str(exc)
+                pending.event.set()
         self._accept_frame(image, int(sequence), scientific_image)
 
     def _accept_frame(
