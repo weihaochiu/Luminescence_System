@@ -9,6 +9,7 @@ import math
 from .camera_capture_bridge import CameraCaptureBridge
 from .el_matrix_runner import CapturedFrame, interruptible_wait
 from .recipe_store import ChannelRecipe
+from .polarity_measurement import PolarityWiringSession
 from .smu_control import SMUControlManager, SMUOwnership
 
 
@@ -35,6 +36,7 @@ class ELMatrixHardwareAdapter:
         self.polarity_settings = polarity_settings
         self.status = status
         self.light_service = light_service
+        self.wiring_session = PolarityWiringSession()
 
     def _verify_gsp4h_dark(self) -> None:
         if self.light_service is not None and not self.light_service.verify_dark():
@@ -81,6 +83,7 @@ class ELMatrixHardwareAdapter:
             ),
             status=self.status,
             channel=channel.channel,
+            wiring_session=self.wiring_session,
         )
         check_cancel()
         self.relay.verify_smu_output_channel_state(route_id, "el_matrix_polarity_complete")

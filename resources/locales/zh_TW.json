@@ -1,7 +1,10 @@
 {
   "polarity.wiring.title": "訊號過低：選擇電池接線方式",
   "polarity.wiring.channel": "目前通道：{channel}",
-  "polarity.wiring.instructions": "SMU 輸出與白光已關閉。請依實際接線單選一張圖，再按「確認並繼續」。圖中層序由上往下；紅線須接 SMU HI，黑線須接 LO。選擇只適用本次通道操作；取消會停止本次操作。",
+  "polarity.wiring.instructions": "SMU 輸出與白光已關閉。請依實際接線單選一張圖與適用範圍，再按「確認並繼續」。圖中層序由上往下；紅線須接 SMU HI，黑線須接 LO。取消會停止本次操作。",
+  "polarity.wiring.scope_channel": "適用本通道",
+  "polarity.wiring.scope_measurement": "適用本次量測所有通道",
+  "polarity.wiring.scope_note": "所有通道仍先自動判斷；其他通道訊號過低時沿用此接法，不再詢問。請確認各通道接法相同。僅適用本次量測，重新開始後重設；左側手動輸出每次啟動視為一次量測。",
   "polarity.wiring.connections": "紅接 {red}／黑接 {black}",
   "polarity.wiring.red": "紅線",
   "polarity.wiring.black": "黑線",

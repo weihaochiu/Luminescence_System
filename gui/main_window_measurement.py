@@ -715,6 +715,8 @@ def begin_el_matrix_measurement(self: Any) -> None:
         self._dark_iv_progress_dialog = DarkIVChartDialog(self)
     dialog.show()
     prepared_polarities = snapshot_payload(snapshot).get("camera", {}).get("ROISelection", {}).get("polarity", {})
+    from .polarity_measurement import PolarityWiringSession
+    hardware.wiring_session = PolarityWiringSession.from_prepared_results(prepared_polarities.values())
     def run(progress: Any, cancelled: Any) -> object:
         runner = ELMatrixRunner(
             recipe,

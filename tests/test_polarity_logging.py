@@ -12,6 +12,7 @@ import zipfile
 from gui.app import _configure_logging
 from gui.log_export import create_log_zip
 from gui.measurement_worker import MeasurementCancelled
+from gui.polarity_measurement import PolarityWiringSession, WiringSelection
 from gui.smu_control import SMUOwnership
 from tests import test_smu_manual_sequence as sequence
 
@@ -143,6 +144,28 @@ class PolarityFileLoggingTests(unittest.TestCase):
             self.assertEqual("UNDETERMINED", records[0]["decision_status"])
             self.assertFalse(self.driver.output)
             self.control.safe_shutdown()
+
+    def test_measurement_scope_reuse_is_written_to_file_per_channel(self):
+        self.control.acquire_recipe()
+        self.driver.voc_v = .0001
+        session = PolarityWiringSession()
+        self.control.wiring_selector = lambda *args: WiringSelection("pin_red_n", "MEASUREMENT")
+        for channel in ("CH1", "CH2"):
+            self.control.recipe_polarity_measurement(
+                self.h.sampling_settings(), 2, channel=channel, wiring_session=session,
+                light_on=lambda: None, light_off=lambda: None, check_cancel=lambda: None,
+                wait_ms=lambda _: None, status=lambda _: None)
+        records = self.records()
+        self.assertEqual(4, len(records))
+        first, reused = records[1], records[3]
+        self.assertEqual("CH2", reused["channel"])
+        self.assertEqual("CH1", reused["manual_wiring_origin_channel"])
+        self.assertEqual("MEASUREMENT", reused["manual_wiring_scope"])
+        self.assertFalse(first["manual_wiring_reused"])
+        self.assertTrue(reused["manual_wiring_reused"])
+        self.assertEqual(first["manual_confirmed_at"], reused["manual_confirmed_at"])
+        self.assertEqual("NEGATIVE", reused["forward_current_direction"])
+        self.assertEqual("NEGATIVE", reused["forward_voltage_direction"])
 
     def test_log_export_contains_both_decision_sources(self):
         self.run_flow("MANUAL")

@@ -9,9 +9,11 @@ from dataclasses import replace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication, QDialogButtonBox, QWidget
+from core.i18n import i18n, Language
 from gui.measurement_worker import MeasurementCancelled
-from gui.polarity_measurement import PolarityMeasurementResult, SampleStatistics
-from gui.polarity_wiring import WIRING_CHOICES, PolarityWiringBridge, PolarityWiringDialog, WiringRequest
+from gui.polarity_measurement import PolarityMeasurementError, PolarityMeasurementResult, PolarityWiringSession, SampleStatistics, WiringSelection
+from gui.el_matrix_hardware import ELMatrixHardwareAdapter
+from gui.polarity_wiring import WIRING_CHOICES, PolarityWiringBridge, PolarityWiringDialog, WiringDiagram, WiringRequest
 from gui.smu_control import SMUOwnership
 from tests import test_smu_manual_sequence as sequence
 
@@ -44,13 +46,114 @@ class WiringControlTests(unittest.TestCase):
             lambda: self.h.events.append("LIGHT_OFF"), self.h.sampling_settings(),
         )
 
-    def recipe(self):
+    def recipe(self, channel="CH2", session=None, check_cancel=lambda: None):
         return self.control.recipe_polarity_measurement(
-            self.h.sampling_settings(), 2.0, channel="CH2",
+            self.h.sampling_settings(), 2.0, channel=channel, wiring_session=session,
             light_on=lambda: self.h.events.append("LIGHT_ON"),
             light_off=lambda: self.h.events.append("LIGHT_OFF"),
-            check_cancel=lambda: None, wait_ms=lambda _: None, status=lambda _: None,
+            check_cancel=check_cancel, wait_ms=lambda _: None, status=lambda _: None,
         )
+
+    def test_channel_scope_prompts_each_channel(self):
+        self.control.acquire_recipe()
+        session = PolarityWiringSession()
+        calls = []
+        def select(result, channel, check):
+            calls.append(channel)
+            return WiringSelection("nip_red_p" if channel == "CH1" else "pin_red_n")
+        self.control.wiring_selector = select
+        first = self.recipe("CH1", session)
+        second = self.recipe("CH2", session)
+        self.assertEqual(["CH1", "CH2"], calls)
+        self.assertEqual((1, -1), (first["polarity_factor"], second["polarity_factor"]))
+        self.assertEqual("CHANNEL", second["manual_wiring_scope"])
+        self.assertEqual("CH2", second["manual_wiring_origin_channel"])
+        self.assertFalse(second["manual_wiring_reused"])
+        self.assertIsNone(session.selection)
+
+    def test_all_scope_reuses_each_wiring_with_current_channel_samples(self):
+        self.control.acquire_recipe()
+        for choice in WIRING_CHOICES:
+            with self.subTest(choice=choice.key):
+                session, calls = PolarityWiringSession(), []
+                self.control.wiring_selector = lambda *args: calls.append(1) or WiringSelection(choice.key, "MEASUREMENT")
+                first = self.recipe("CH1", session)
+                self.driver.voc_v = .0002
+                second = self.recipe("CH3", session)
+                self.assertEqual(1, len(calls))
+                self.assertEqual(choice.factor, second["polarity_factor"])
+                self.assertEqual("MEASUREMENT", second["manual_wiring_scope"])
+                self.assertEqual("CH1", second["manual_wiring_origin_channel"])
+                self.assertTrue(second["manual_wiring_reused"])
+                self.assertEqual(first["manual_confirmed_at"], second["manual_confirmed_at"])
+                self.assertEqual(.0002, second["Voc"]["representative"])
+                for mode, level, compliance in (("CV", .8, .02), ("CC", .006, 2)):
+                    self.assertEqual(level * choice.factor, self.control.recipe_output(mode, level, compliance))
+                    self.control.recipe_output_off()
+
+    def test_all_scope_preserves_automatic_success_and_quality_failures(self):
+        self.control.acquire_recipe()
+        session = PolarityWiringSession()
+        self.control.wiring_selector = lambda *args: WiringSelection("nip_red_n", "MEASUREMENT")
+        self.recipe("CH1", session)
+        self.control.wiring_selector = lambda *args: self.fail("Unexpected prompt")
+        self.driver.voc_v = .8
+        result = self.recipe("CH2", session)
+        self.assertEqual("AUTOMATIC", result["polarity_source"])
+        self.assertEqual(1, result["polarity_factor"])
+        self.driver.jsc_samples = [-.002, .002, -.002, -.002, -.002]
+        with self.assertRaises(PolarityMeasurementError):
+            self.recipe("CH3", session)
+        self.assertFalse(self.driver.output)
+
+    def test_roi_scope_transfers_only_with_current_run_results(self):
+        self.control.acquire_recipe()
+        roi = ELMatrixHardwareAdapter(self.control, None, None, self.h.sampling_settings())
+        calls = []
+        self.control.wiring_selector = lambda *args: calls.append(1) or WiringSelection("pin_red_n", "MEASUREMENT")
+        first = self.recipe("CH1", roi.wiring_session)
+        run = ELMatrixHardwareAdapter(self.control, None, None, self.h.sampling_settings())
+        run.wiring_session = PolarityWiringSession.from_prepared_results([first])
+        result = self.recipe("CH4", run.wiring_session)
+        self.assertTrue(result["manual_wiring_reused"])
+        self.assertEqual(1, len(calls))
+        self.control.safe_shutdown()
+        self.control.acquire_recipe()
+        next_run = ELMatrixHardwareAdapter(self.control, None, None, self.h.sampling_settings())
+        self.recipe("CH1", next_run.wiring_session)
+        self.assertEqual(2, len(calls))
+        self.assertIsNone(PolarityWiringSession.from_prepared_results([]).selection)
+        self.assertIsNone(PolarityWiringSession.from_prepared_results([
+            {**first, "manual_wiring_scope": "CHANNEL"}]).selection)
+
+    def test_cancelled_all_scope_selection_is_not_saved(self):
+        self.control.acquire_recipe()
+        session = PolarityWiringSession()
+        cancelled = threading.Event()
+        def select(*args):
+            cancelled.set()
+            return WiringSelection("nip_red_p", "MEASUREMENT")
+        def check():
+            if cancelled.is_set():
+                raise MeasurementCancelled()
+        self.control.wiring_selector = select
+        with self.assertRaises(MeasurementCancelled):
+            self.recipe("CH1", session, check)
+        self.assertIsNone(session.selection)
+        self.assertFalse(self.driver.output)
+
+    def test_all_scope_does_not_leak_between_manual_operations(self):
+        calls = []
+        self.control.wiring_selector = lambda *args: calls.append(1) or WiringSelection("nip_red_p", "MEASUREMENT")
+        for _ in range(2):
+            self.assertTrue(self.manual())
+            self.h.wait_until(lambda: not self.control.is_busy)
+            saved = self.control.last_manual_polarity_snapshot
+            self.assertEqual("MEASUREMENT", saved["manual_wiring_scope"])
+            self.assertFalse(saved["manual_wiring_reused"])
+            self.control.request_manual_off()
+            self.h.wait_for_abort()
+        self.assertEqual(2, len(calls))
 
     def test_manual_all_wirings_both_source_modes_and_audit(self):
         for mode in ("CC", "CV"):
@@ -243,14 +346,30 @@ class WiringDialogTests(unittest.TestCase):
     def test_selection_required_and_mapping_exact(self):
         dialog = PolarityWiringDialog(WiringRequest(low_result(), "Ch1"))
         self.assertIsNone(dialog.selected_wiring)
+        self.assertEqual(0, dialog.scopes.checkedId())
         self.assertFalse(dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled())
         for index, expected in enumerate(("nip_red_n", "nip_red_p", "pin_red_n", "pin_red_p")):
             self.assertEqual((-1, 1, -1, 1)[index], WIRING_CHOICES[index].factor)
             dialog.choices.button(index).click()
             self.assertEqual(expected, dialog.selected_wiring)
+            self.assertEqual(WiringSelection(expected), dialog.selected_selection)
             self.assertTrue(dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled())
             self.assertEqual(1, sum(button.isChecked() for button in dialog.choices.buttons()))
         dialog.close()
+
+    def test_both_languages_show_complete_diagrams_and_scope_controls(self):
+        previous_language = i18n.language
+        self.addCleanup(lambda: i18n.set_language(previous_language))
+        for language in (Language.ZH_TW, Language.EN_US):
+            i18n.set_language(language)
+            dialog = PolarityWiringDialog(WiringRequest(low_result(), "CH1"))
+            dialog.show()
+            self.app.processEvents()
+            for diagram in dialog.findChildren(WiringDiagram):
+                self.assertTrue(diagram.parentWidget().rect().contains(diagram.geometry()))
+            for radio in dialog.scopes.buttons():
+                self.assertTrue(dialog.rect().contains(radio.geometry()))
+            dialog.close()
 
     def pump(self, predicate):
         deadline = time.monotonic() + 2
@@ -268,9 +387,10 @@ class WiringDialogTests(unittest.TestCase):
         self.pump(lambda: bool(bridge.dialogs))
         dialog = next(iter(bridge.dialogs))
         dialog.choices.button(2).click()
+        dialog.scopes.button(1).click()
         dialog.accept()
         thread.join(2)
-        self.assertEqual(["pin_red_n"], answers)
+        self.assertEqual([WiringSelection("pin_red_n", "MEASUREMENT")], answers)
         parent.close()
 
     def test_bridge_cancellation_closes_dialog_and_rejects_late_answer(self):

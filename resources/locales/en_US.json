@@ -1,7 +1,10 @@
 {
   "polarity.wiring.title": "Low signal: select cell wiring",
   "polarity.wiring.channel": "Current channel: {channel}",
-  "polarity.wiring.instructions": "SMU output and white light are OFF. Select the diagram matching the actual wiring, then confirm to continue. Layers run from top to bottom. Red must connect to SMU HI and black to LO. The choice applies only to this channel operation; cancel stops this operation.",
+  "polarity.wiring.instructions": "SMU output and white light are OFF. Select the diagram matching the actual wiring and its scope, then confirm to continue. Layers run from top to bottom. Red must connect to SMU HI and black to LO. Cancel stops this operation.",
+  "polarity.wiring.scope_channel": "Apply to this channel",
+  "polarity.wiring.scope_measurement": "Apply to all channels in this measurement",
+  "polarity.wiring.scope_note": "Every channel still tries automatic detection first. Other low-signal channels reuse this wiring without prompting. Confirm all channels have the same wiring. The choice resets for a new measurement; each manual output start is a separate measurement.",
   "polarity.wiring.connections": "Red to {red} / Black to {black}",
   "polarity.wiring.red": "Red",
   "polarity.wiring.black": "Black",

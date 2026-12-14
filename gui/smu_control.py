@@ -22,6 +22,8 @@ from .polarity_measurement import (
     PolarityFailureCategory,
     PolarityMeasurementError,
     PolarityMeasurementResult,
+    PolarityWiringSession,
+    WiringSelection,
     PolarityMeasurementService,
 )
 from .polarity_settings import PolarityMeasurementSettings
@@ -225,7 +227,7 @@ class SMUControlManager(QObject):
         self.polarity = polarity or PolarityService()
         self.polarity_measurement = PolarityMeasurementService()
         self.wiring_selector: Callable[
-            [PolarityMeasurementResult, str, Callable[[], None]], str | None
+            [PolarityMeasurementResult, str, Callable[[], None]], WiringSelection | str | None
         ] | None = None
         self.safety = safety or SMUSafetyService()
         self._driver: SMUDriver | None = None
@@ -1434,6 +1436,7 @@ class SMUControlManager(QObject):
         wait_ms: Callable[[int], None],
         status: Callable[[str], None],
         channel: str = "",
+        wiring_session: PolarityWiringSession | None = None,
     ) -> dict[str, Any]:
         """Run Jsc/Voc for one routed Recipe channel and replace its factor."""
 
@@ -1456,6 +1459,7 @@ class SMUControlManager(QObject):
             )
         result = self._resolve_low_signal_polarity(
             result, channel, check_cancel, SMUOwnership.RECIPE, light_off,
+            wiring_session,
         )
         check_cancel()
         self._raise_if_output_blocked(SMUOwnership.RECIPE)
@@ -1482,11 +1486,16 @@ class SMUControlManager(QObject):
         self, result: PolarityMeasurementResult, channel: str,
         check_cancel: Callable[[], None], owner: SMUOwnership,
         light_off: Callable[[], None],
+        wiring_session: PolarityWiringSession | None = None,
     ) -> PolarityMeasurementResult:
         """Wait without holding I/O locks; reject stale selections before output."""
         self._log_polarity_decision(result, channel, owner)
         selector = self.wiring_selector
-        if selector is None or not result.needs_wiring_selection:
+        if not result.needs_wiring_selection:
+            return result
+        session = wiring_session if wiring_session is not None else PolarityWiringSession()
+        reused = session.selection is not None
+        if selector is None and not reused:
             return result
 
         def check_active() -> None:
@@ -1507,7 +1516,7 @@ class SMUControlManager(QObject):
 
         verify_off()
         light_off()
-        selection = selector(result, channel, check_active)
+        selection = session.selection if reused else selector(result, channel, check_active)
         check_active()
         if selection is None:
             if owner is SMUOwnership.RECIPE:
@@ -1515,17 +1524,30 @@ class SMUControlManager(QObject):
                 raise MeasurementCancelled()
             raise _SMUEmergencyAbort("Polarity wiring selection cancelled")
         from .polarity_wiring import WIRING_CHOICES
-        choice = next((item for item in WIRING_CHOICES if item.key == selection), None)
+        if isinstance(selection, str):
+            selection = WiringSelection(selection)
+        if not isinstance(selection, WiringSelection) or selection.scope not in ("CHANNEL", "MEASUREMENT"):
+            raise SMUInterlockError("Unknown polarity wiring scope")
+        choice = next((item for item in WIRING_CHOICES if item.key == selection.wiring), None)
         if choice is None:
             raise SMUInterlockError("Unknown polarity wiring selection")
         verify_off()
         light_off()
         check_active()
+        confirmed_at = session.confirmed_at if reused else datetime.now().astimezone().isoformat(timespec="seconds")
+        origin_channel = session.origin_channel if reused else channel
         resolved = replace(
             result, state="NORMAL" if choice.factor == 1 else "REVERSED",
             factor=choice.factor, manual_wiring=choice.key,
-            manual_confirmed_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+            manual_confirmed_at=confirmed_at,
+            manual_wiring_scope=selection.scope,
+            manual_wiring_origin_channel=origin_channel,
+            manual_wiring_reused=reused,
         )
+        if selection.scope == "MEASUREMENT" and not reused:
+            session.selection = selection
+            session.origin_channel = origin_channel
+            session.confirmed_at = confirmed_at
         LOG.info("POLARITY_MANUAL_WIRING channel=%s result=%s", channel, resolved.to_dict())
         self._log_polarity_decision(resolved, channel, owner, wiring={
             "structure": choice.structure,

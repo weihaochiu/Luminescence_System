@@ -2,6 +2,20 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.14.0",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "四圖接線視窗新增「適用本通道」及「適用本次量測所有通道」，預設本通道；選擇所有通道後，本次量測其他低訊號通道沿用接法，不再重複詢問。各通道仍先自動判斷。",
+          "選擇可由 EL 定位延續至同次正式量測，重新開始後重設；左側手動輸出每次啟動獨立。Log 與極性結果新增適用範圍、最初確認通道及沿用標記，保留各通道自己的 Voc／Jsc 實測資料。"
+        ],
+        "en-US": [
+          "The four-diagram wiring dialog adds Apply to this channel (default) and Apply to all channels in this measurement. Other low-signal channels in the same run reuse the wiring without prompting; automatic detection still runs first for every channel.",
+          "The selection carries from EL ROI preparation into the same measurement and resets for a new run. Each manual output start is independent. Logs and polarity results include scope, originating channel and reuse status while retaining each channel's own Voc/Jsc samples."
+        ]
+      }
+    },
+    {
       "version": "1.13.1",
       "date": "2026-12-14",
       "changes": {

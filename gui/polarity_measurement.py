@@ -8,7 +8,7 @@ from enum import Enum
 import logging
 import math
 from statistics import fmean, median, pstdev
-from typing import Any, Callable, ContextManager
+from typing import Any, Callable, ContextManager, Iterable, Mapping
 
 from core.i18n import tr
 
@@ -16,6 +16,32 @@ from .polarity_settings import PolarityMeasurementSettings
 
 
 LOG = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class WiringSelection:
+    wiring: str
+    scope: str = "CHANNEL"
+
+
+@dataclass
+class PolarityWiringSession:
+    """Low-signal fallback shared only by channels in one measurement run."""
+
+    selection: WiringSelection | None = None
+    origin_channel: str = ""
+    confirmed_at: str = ""
+
+    @classmethod
+    def from_prepared_results(cls, results: Iterable[Mapping[str, Any]]) -> PolarityWiringSession:
+        # Only the current run's ROI snapshot is supplied by the caller.
+        for result in results:
+            if (result.get("manual_wiring_scope") == "MEASUREMENT"
+                    and result.get("polarity_source") == "MANUAL_WIRING"
+                    and result.get("polarity_check_status") == "COMPLETED"):
+                return cls(WiringSelection(result["manual_wiring"], "MEASUREMENT"),
+                           result["manual_wiring_origin_channel"], result["manual_confirmed_at"])
+        return cls()
 
 
 @dataclass(frozen=True)
@@ -38,6 +64,9 @@ class PolarityMeasurementResult:
     failure_reason: str = ""
     manual_wiring: str = ""
     manual_confirmed_at: str = ""
+    manual_wiring_scope: str = ""
+    manual_wiring_origin_channel: str = ""
+    manual_wiring_reused: bool = False
 
     @property
     def needs_wiring_selection(self) -> bool:
@@ -74,6 +103,9 @@ class PolarityMeasurementResult:
             "polarity_source": "MANUAL_WIRING" if self.manual_wiring else "AUTOMATIC",
             "manual_wiring": self.manual_wiring or None,
             "manual_confirmed_at": self.manual_confirmed_at or None,
+            "manual_wiring_scope": self.manual_wiring_scope or None,
+            "manual_wiring_origin_channel": self.manual_wiring_origin_channel or None,
+            "manual_wiring_reused": self.manual_wiring_reused,
             "automatic_validity_result": "INVALID" if self.manual_wiring or self.factor is None else "VALID",
         }
 

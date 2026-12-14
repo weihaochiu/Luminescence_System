@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.i18n import tr
-from .polarity_measurement import PolarityMeasurementResult
+from .polarity_measurement import PolarityMeasurementResult, WiringSelection
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,7 @@ class WiringRequest:
     channel: str
     done: Event = field(default_factory=Event)
     cancelled: Event = field(default_factory=Event)
-    choice: str | None = None
+    choice: WiringSelection | None = None
 
 
 class WiringDiagram(QWidget):
@@ -106,6 +106,15 @@ class PolarityWiringDialog(QDialog):
             card_layout.addWidget(WiringDiagram(choice))
             grid.addWidget(card, index // 2, index % 2)
         layout.addLayout(grid)
+        self.scopes = QButtonGroup(self)
+        for index, key in enumerate(("channel", "measurement")):
+            radio = QRadioButton(tr(f"polarity.wiring.scope_{key}"))
+            self.scopes.addButton(radio, index)
+            layout.addWidget(radio)
+        self.scopes.button(0).setChecked(True)
+        scope_note = QLabel(tr("polarity.wiring.scope_note"))
+        scope_note.setWordWrap(True)
+        layout.addWidget(scope_note)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText(tr("polarity.wiring.continue"))
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText(tr("polarity.wiring.cancel"))
@@ -115,11 +124,20 @@ class PolarityWiringDialog(QDialog):
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         layout.addWidget(self.buttons)
+        # Word-wrapped translations need more height than minimumSizeHint;
+        # otherwise Qt's initial screen-size cap can clip the lower diagrams.
+        self.setMinimumHeight(layout.totalHeightForWidth(self.minimumWidth()))
 
     @property
     def selected_wiring(self) -> str | None:
         index = self.choices.checkedId()
         return WIRING_CHOICES[index].key if index >= 0 else None
+
+    @property
+    def selected_selection(self) -> WiringSelection | None:
+        wiring = self.selected_wiring
+        return WiringSelection(wiring, "MEASUREMENT" if self.scopes.checkedId() == 1
+                               else "CHANNEL") if wiring is not None else None
 
 
 class PolarityWiringBridge(QObject):
@@ -131,7 +149,7 @@ class PolarityWiringBridge(QObject):
         self.requested.connect(self._show, Qt.ConnectionType.QueuedConnection)
 
     def select(self, result: PolarityMeasurementResult, channel: str,
-               check_cancel: Callable[[], None]) -> str | None:
+               check_cancel: Callable[[], None]) -> WiringSelection | None:
         request = WiringRequest(result, channel)
         check_cancel()
         self.requested.emit(request)
@@ -156,7 +174,7 @@ class PolarityWiringBridge(QObject):
         def finished(code: int) -> None:
             timer.stop()
             if code == QDialog.DialogCode.Accepted and not request.cancelled.is_set():
-                request.choice = dialog.selected_wiring
+                request.choice = dialog.selected_selection
             request.done.set()
             self.dialogs.discard(dialog)
             dialog.deleteLater()

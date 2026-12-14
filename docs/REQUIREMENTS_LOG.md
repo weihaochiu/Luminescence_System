@@ -679,3 +679,11 @@
 - 使用者需求：不論自動或手動判斷，結果均須寫入 Log 檔案。
 - 實作：共用控制層使用 POLARITY_DECISION 單行 JSON 格式，透過既有 INFO rotating file handler 寫入 luminescence_system.log；記錄流程／通道／來源／時間／結果／方向／實測值／門檻及手動接線資訊。
 - 驗收：Manual 與 Recipe 的自動正反極性及四種手動接法均可從實際 Log 檔讀回；失敗自動判斷與手動確認分開保留，取消不得產生手動成功紀錄；Log ZIP 匯出完整包含上述紀錄。
+
+
+### SMU-WIRING-SCOPE-001－接線選擇適用範圍（V1.14.0，2026-12-14）
+
+- 使用者需求：四圖接線視窗新增「適用本通道」及「適用本次量測所有通道」。
+- 實作：預設本通道；所有通道選擇限本次 run 的低訊號備援，各通道仍先自動判斷，已判定或其他品質／硬體錯誤不得被覆寫或略過。EL ROI 與正式量測透過當次快照延續；新 run 或新 Manual 啟動使用全新 session。
+- 紀錄：manual_wiring_scope（CHANNEL／MEASUREMENT）、manual_wiring_origin_channel、manual_wiring_reused 及原始 manual_confirmed_at 寫入結果與 POLARITY_DECISION Log；沿用時保留目標通道自己的實測值。
+- 驗收：單通道逐次詢問、四種接法跨通道沿用且 CV／CC 方向正確、自動成功優先、異常仍停止、取消不保存、新量測不沿用、ROI 延續與實際檔案 Log 可追溯；GUI 範圍預設與 bridge 傳遞測試。

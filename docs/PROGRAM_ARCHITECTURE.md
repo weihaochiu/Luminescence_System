@@ -365,3 +365,12 @@ V1.5.1 修正 Manual 實體座標、矛盾 readback 復歸、verified shutdown�
 ### 極性判斷檔案紀錄（V1.13.1）
 
 `SMUControlManager._log_polarity_decision()` 統一輸出 POLARITY_DECISION 單行 JSON，沿用 gui.app 設定的 INFO RotatingFileHandler（logs/luminescence_system.log）。共用解析入口先記錄自動結果；僅在手動選擇通過取消／輸出／白光檢查後另記手動結果。workflow 區分 Manual／Recipe 操作，polarity_source 區分自動／手動判斷，不將兩者混用。CONFIRMED 是判斷狀態而非輸出狀態；未判定方向為 null。沿用既有原始量測與輸出紀錄、檔案輪替及 Log ZIP 匯出，無另建檔案路徑。
+
+
+### 接線選擇的量測範圍（V1.14.0）
+
+`WiringSelection` 將接法與 CHANNEL／MEASUREMENT 範圍一起由 GUI bridge 傳回控制層，單純字串回呼保留 CHANNEL 相容行為。`PolarityWiringSession` 由每次新建的 ELMatrixHardwareAdapter 擁有，僅保存成功確認且範圍為 MEASUREMENT 的接法、來源通道與確認時間；不存入共用 SMU manager、Recipe 設定或跨次全域狀態。Manual 每次解析使用獨立 session。
+
+各通道仍執行自動量測，只有 needs_wiring_selection 時才沿用 session；確認與沿用都通過取消、owner、OUTPUT OFF 與白光關閉檢查。每次產生的新結果保留本通道樣本，附上 manual_wiring_scope／manual_wiring_origin_channel／manual_wiring_reused，統一寫入 Log。自動成功保持原方向，其他品質與硬體失敗仍中止。
+
+ROI adapter 在定位期間共享 session。正式量測建立全新 adapter，再從同次不可變 snapshot 的 ROISelection.polarity 內已完成之 MEASUREMENT 結果還原 session，使未準備通道亦可沿用。下一次量測重建 adapter 與快照，舊 session 不再被使用；取消或失敗不啟動正式量測。
