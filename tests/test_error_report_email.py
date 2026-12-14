@@ -18,7 +18,6 @@ import zipfile
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QCoreApplication, QEvent, QSettings, QThreadPool
-from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QApplication, QMainWindow
 
 from core.error_report_bundle import (RecentLogBuffer, collect_logs, create_error_bundle,
@@ -27,7 +26,7 @@ from core.error_reporter import ErrorReporter
 from core.i18n import Language, configure_i18n, set_language
 from gui.dialogs.error_dialog import ErrorDialog
 from gui.error_center import ErrorCenterDialog
-from gui.error_report import ErrorReportController, ErrorReportDialog
+from gui.error_report import ErrorReportController
 from tests.qt_test_utils import ensure_qapplication
 
 

@@ -367,8 +367,21 @@ def save_matrix_capture(
         for path in staged_paths:
             with path.open("rb+") as stream:
                 os.fsync(stream.fileno())
-        for path in staged_paths:
+        from .output_atomic import sync_directory
+        from uuid import uuid4
+        journal = output_stem.parent / (".capture-" + uuid4().hex + ".pending.json")
+        atomic_json(journal, {"capture": output_stem.name,
+                             "products": [path.name for path in targets.values()],
+                             "metadata": targets[saved.metadata_path].name,
+                             "recovery_note": "Interrupted capture publication may leave partial products. Verify metadata and file hashes before using or removing these files; preserve evidence on failure."})
+        # Persist product entries before publishing the completion marker.
+        for path in staged_paths[:-1]:
             path.replace(targets[path])
+        sync_directory(output_stem.parent)
+        saved.metadata_path.replace(targets[saved.metadata_path])
+        sync_directory(output_stem.parent)
+        journal.unlink()
+        sync_directory(output_stem.parent)
         metadata.update(payload)
         hashes = dict(saved.file_hashes)
         hashes["MetadataJsonSha256"] = sha256_file(targets[saved.metadata_path])

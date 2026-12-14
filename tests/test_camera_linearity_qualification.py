@@ -24,9 +24,8 @@ from tools.camera_linearity_qualification.capture_runner import (
 )
 from tools.camera_linearity_qualification.image_loader import effective_array, load_folder
 from tools.camera_linearity_qualification.models import (
-    CaptureCondition, CapturePlan, FrameType, QualificationResult, ROI, RunMode,
+    CaptureCondition, CapturePlan, QualificationResult, ROI, RunMode,
 )
-from tools.camera_linearity_qualification.profile import build_profile
 from tools.camera_linearity_qualification.regression import is_monotonic, linear_regression
 from tools.camera_linearity_qualification.settings import QualificationCriteria
 

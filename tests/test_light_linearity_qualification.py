@@ -4,7 +4,6 @@ from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
-from threading import Event
 import unittest
 from unittest.mock import patch
 

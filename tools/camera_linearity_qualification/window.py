@@ -10,9 +10,9 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QObject, QPoint, QRect, Qt, QThread, QTimer, Signal, Slot
-from PySide6.QtGui import QCloseEvent, QImage, QMouseEvent, QPainter, QPen, QPixmap
+from PySide6.QtGui import QCloseEvent, QImage, QMouseEvent, QPainter, QPen
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
+    QCheckBox, QComboBox, QFileDialog, QFormLayout, QGridLayout,
     QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPlainTextEdit, QProgressBar, QPushButton, QSpinBox, QTabWidget, QVBoxLayout,
     QWidget,

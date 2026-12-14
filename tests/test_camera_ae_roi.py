@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from gui.camera_controller import CameraController, SDKAutoExposureMode
+from gui.camera_controller import SDKAutoExposureMode
 from gui.camera_ae_calibration import AECalibrationIdentity, AECalibrationRun
 from gui.sdk import nncam
 from tests.qt_test_utils import ensure_qapplication

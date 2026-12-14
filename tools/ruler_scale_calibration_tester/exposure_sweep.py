@@ -5,7 +5,6 @@ from datetime import datetime
 import csv
 from pathlib import Path
 from threading import Event
-from typing import Callable
 
 from core.calibration.acquisition_quality import RulerAcquisitionQualityEvaluator
 

@@ -29,7 +29,7 @@ class RecipeStoreTests(unittest.TestCase):
                 def write_then_fail(
                     target: Path, *args: object, **kwargs: object
                 ) -> int:
-                    result = original_write_text(target, *args, **kwargs)
+                    original_write_text(target, *args, **kwargs)
                     raise OSError("temporary write failed")
 
                 failure = patch.object(Path, "write_text", write_then_fail)
@@ -74,7 +74,7 @@ class RecipeStoreTests(unittest.TestCase):
                 def write_then_fail(
                     target: Path, *args: object, **kwargs: object
                 ) -> int:
-                    result = original_write_text(target, *args, **kwargs)
+                    original_write_text(target, *args, **kwargs)
                     raise OSError("temporary write failed")
 
                 failure = patch.object(Path, "write_text", write_then_fail)

@@ -28,3 +28,6 @@
 - 安全／設定／Recipe／SMU 的 10 個相關模組合計 193 項通過（含上述 24 項）。
 - Recipe workflow 另跑 12 項通過；inactive mode 與 AE Stop 相容性另跑 3 項通過。
 - 完整 unittest discover、版號／manifest／備份與 Git 交付由主代理統一執行。以上是 mock／offscreen 驗證，硬體安全停止仍依實機 readback 回報，不把逾時或 UNKNOWN 當作成功。
+
+
+後續政策更新：上述歷史第 21 項「未啟用參數不阻止執行」已由 V1.14.5 取代。保留在 Recipe 的值也必須有效；GUI 未啟用欄位的未保存文字仍沿用最後有效值。詳見 MUSE_REVIEW_V4.md 第 8 項。

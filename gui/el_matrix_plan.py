@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Iterable, Iterator
 
-from .recipe_store import ChannelRecipe, Recipe
+from .recipe_store import Recipe
 from .measurement_execution_plan import effective_matrix_capture_axes
 
 

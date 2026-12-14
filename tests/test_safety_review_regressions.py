@@ -1,10 +1,8 @@
 """Regression coverage for malformed settings, shutdown races and wiring audit."""
 from __future__ import annotations
 
-from copy import deepcopy
 from dataclasses import replace
 import json
-import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread

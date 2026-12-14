@@ -30,6 +30,12 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
             return
     self._close_in_progress = True
     try:
+        cancel_capture = getattr(self, "_cancel_auto_capture", None)
+        if callable(cancel_capture):
+            cancel_capture()
+    except Exception:
+        LOG.exception("Auto-capture cancellation failed during close")
+    try:
         self.manual_smu_panel.flush_persistent_settings()
     except Exception as exc:
         LOG.exception("Manual SMU settings flush failed during application close")

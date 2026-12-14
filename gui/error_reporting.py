@@ -7,7 +7,6 @@ from typing import Mapping
 from PySide6.QtWidgets import QWidget
 
 from core.error_reporter import ErrorEvent, ErrorReporter
-from .dialogs import ErrorDialog
 
 
 def report_error(

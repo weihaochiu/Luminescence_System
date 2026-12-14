@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import io
-import json
 import logging
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch

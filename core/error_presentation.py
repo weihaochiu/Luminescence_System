@@ -2,6 +2,7 @@ from __future__ import annotations
 
 """Present observed event evidence without inferring a physical root cause."""
 
+import re
 from typing import TYPE_CHECKING
 
 from .error_context import sanitize_text
@@ -12,16 +13,24 @@ if TYPE_CHECKING:
     from .error_reporter import ErrorEvent
 
 
+def _evidence(value: str) -> set[str]:
+    prefix = tr("errors.observed.actual", value="").strip()
+    text = sanitize_text(value).replace(prefix, "")
+    return {re.sub(r"^(?:實際觀察|實際回覆|Actual observation|Actual response|Observed|Actual)[:：]\s*", "", line.strip())
+            for line in text.splitlines() if line.strip()}
+
+
 def event_summary(event: ErrorEvent) -> str:
     context = event.context
     lines: list[str] = []
     # A supplied translation is already specific (e.g. measured Voc/Jsc limits).
     if event.message_key:
         lines.append(sanitize_text(event.message))
-    if context.actual and sanitize_text(context.actual) not in lines:
+    seen = _evidence(event.message) if event.message_key else set()
+    if context.actual and not _evidence(context.actual).issubset(seen):
         lines.append(tr("errors.observed.actual", value=context.actual))
-    if (context.exception_message and context.exception_message != context.actual
-            and sanitize_text(context.exception_message) not in lines):
+        seen.update(_evidence(context.actual))
+    if context.exception_message and not _evidence(context.exception_message).issubset(seen):
         lines.append(tr("errors.observed.exception", kind=context.exception_type or "", value=context.exception_message))
     if not lines:
         lines.extend((sanitize_text(event.message), tr("errors.observed.no_reply")))

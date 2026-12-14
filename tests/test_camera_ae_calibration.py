@@ -16,7 +16,7 @@ from gui.camera_ae_calibration import (
     interpolate_sdk_target,
 )
 from gui.camera_auto_exposure_settings import default_sdk_target_guess
-from gui.camera_controller import CameraController, SDKAutoExposureMode
+from gui.camera_controller import SDKAutoExposureMode
 from gui.sdk import nncam
 from tests.qt_test_utils import ensure_qapplication
 from tests.test_camera_exposure import FakeModeCamera, configured_controller

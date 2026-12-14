@@ -45,7 +45,6 @@ class RulerRectifier:
         normal = np.asarray((-axis[1], axis[0]), dtype=np.float32)
         center = np.asarray(detection.center, dtype=np.float32)
         longitudinal = (polygon - center) @ axis
-        transverse = (polygon - center) @ normal
         left = polygon[np.argsort(longitudinal)[:2]]
         right = polygon[np.argsort(longitudinal)[-2:]]
         left_t = (left - center) @ normal

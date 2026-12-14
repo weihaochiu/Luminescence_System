@@ -39,3 +39,34 @@
 | 21 | 成立。pending record 無法驗證時保留原檔並每次啟動都 return 2，不匯入 GUI、不允許操作半套用樹；由維護者復原整套程式／journal 後再啟動。 |
 
 第一批交付：1c85cd0，完整 1186 tests／1185 passed／1 skipped，備份 backup_202612142156.zip（7,894,605 bytes）。
+
+
+第二批交付：4d31235，完整 1199 tests／1198 passed／1 skipped，備份 backup_202612150503.zip（7,900,507 bytes）。
+
+## 第三批：1.14.6
+
+| 項目 | 判定與處理 |
+| --- | --- |
+| 22 | 成立。測試中的 rglob 選擇先排序，避免依檔案系統列舉順序決定結果。 |
+| 23 | 成立。以去除顯示前綴的內容比較 actual、message、exception，避免重複證據。 |
+| 24 | 已執行 Ruff F 全域掃描，清除 44 個未用 import、8 個未用區域變數；保留有副作用的呼叫。自有 core/gui/drivers/tests/tools/scripts/standalone 與入口檢查通過。供應商 gui/sdk/nncam.py 的 8 個 F821、1 個 F841 不直接修改：屬廠商包裝介面，需供應商版本及硬體測試確認，不能宣稱全倉零警告。更新當前 Recipe 操作文件；歷史審查保留並加註已被新版取代的驗證政策。lint 無法證明每個 docstring 的語意，已人工檢查本次相關說明與測試名稱。 |
+| 25 | 不成立。現有 _set_combo_data 先 findData，只有查無值才 addItem；重複載入相同未知值不會新增。新增連續十次載入測試，不改 production 邏輯。 |
+| 26 | 成立。相同完整來源列只記錄一次；不同 EL／PL-OC／PL-SC、channel／repeat 來源仍須保留，不能只在新 profile 時記錄而丟失共用關係。 |
+| 27 | 成立。新 ZIP 先開啟並驗 CRC；失敗走 failed UI，保留先前有效附件，不發布 ready 成功。 |
+| 28 | 已在第一批修正 cleanup 不覆寫 maintenance 標記。 |
+| 29 | O(n²) 特性成立；暫不變更原子 manifest 格式。逐張完整重寫確保失敗時保留上一份完整 CSV；append 需額外定義截斷尾列／schema 演進／復原格式。尚無量測證據證明是目前 capture 瓶頸，長跑效能仍是已知限制。 |
+| 30 | 成立。每個實際輪替刪除加入 REPORT_RETENTION log；仍只清理既有受限報告命名，不擴大刪除範圍。 |
+| 31 | 採文件明示。measurement_failure.json、snapshot、metadata、final manifest 是本機原始稽核資料，可能包含 traceback、絕對路徑、sample ID；不可將 run 目錄當匿名匯出。直接遮蔽原檔會破壞追溯與檔案參照，分享前須複製並審查。 |
+| 32 | 成立。有 measurement manifest 時僅讀取其中 capture metadata；舊目錄無 manifest 時只把可辨識的 capture sidecar 損壞視為失敗，忽略無關 JSON。真正缺失／損壞 capture 仍拒絕完成。 |
+| 33 | 成立。零位元組 CSV 寫入 header；已有 header 則核對欄位集合與唯一性，使用原欄位順序。集合改變在 append 前報錯。 |
+| 34 | 成立。sample_ids 含未啟用／未知 channel 明確拒絕，不靜默忽略。 |
+| 35 | 成立。ZIP 包含 export_inventory.json，列出截短與省略原因，完成 UI 提示查閱。 |
+| 36 | 部分採納。僅匯出邊界擴大遮蔽已標記 sample ID／serial、Windows／UNC／POSIX 絕對路徑、VISA resource；本機診斷保留。無標籤識別字、檔名、截圖中的可辨識資訊不能靠文字規則保證匿名，分享前仍需人工檢查。 |
+| 37 | 採納改善但不宣稱多檔交易。發布前寫 .capture-*.pending.json；產品先落盤、metadata 最後，完成才刪 notice。中斷保留清單與復原說明，避免自動刪除證據；POSIX 支援時 fsync 目錄，Windows 沒有可攜目錄 fsync 保證。檢查 metadata/hash 前不可把殘留產品當完成資料。 |
+| 38 | 不收緊。現有範圍是 telemetry 離群值濾波而非 interlock；沒有此型號／感測器的校正有效範圍證據，不能憑一般常識縮小而丟掉合法讀值。保留可配置界限與非保護功能說明，待設備規格確認後另行設定。 |
+
+## 分享與中斷復原
+
+Log ZIP／錯誤報告會做文字層級的最佳努力遮蔽，但原始 run 目錄、圖片／截圖、檔名與自由格式描述仍可能含個資、樣品或儀器資訊。不要直接外寄整個 run；在副本上檢查分享內容，保留本機原始稽核資料。
+
+發現 .capture-*.pending.json 或 .capture-* staging 殘留時，先確認量測已停止，保存證據並逐項核對 metadata 與產品 hash。沒有有效 metadata 的產品不得視為完成 capture；由使用者確認後才清理副本／殘留，不自動刪除。此設計不能保證 Windows 斷電時目錄項目已持久化。

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from core.i18n import tr
-from gui.el_matrix_plan import ELMatrixPlan, format_duration
+from gui.el_matrix_plan import ELMatrixPlan
 from gui.el_matrix_runner import ELMatrixRunner, MatrixRuntimeProgress, _RuntimeETA
 from gui.main_window_measurement import _measurement_summary
 from gui.measurement_progress_dialog import MeasurementProgressDialog

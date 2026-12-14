@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 import uuid
 import zipfile
 
-from core.release_info import validate_history, version_tuple
+from core.release_info import validate_history
 
 REPOSITORY = "weihaochiu/Luminescence_System"
 INSTALL_RECORD = ".luminescence-install.json"

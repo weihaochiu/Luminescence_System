@@ -2,7 +2,6 @@ from __future__ import annotations
 
 """Safety-authoritative multi-channel EL Matrix measurement runner."""
 
-import csv
 import json
 import logging
 import traceback
@@ -258,6 +257,9 @@ class ELMatrixRunner(PLRunnerMixin):
         prepared_polarity_results: Mapping[str, Any] | None = None,
     ) -> None:
         supplied_sample_ids = dict(sample_ids or {})
+        extra_channels = set(supplied_sample_ids) - {channel.channel for channel in recipe.enabled_channels()}
+        if extra_channels:
+            raise ValueError(f"Sample IDs contain disabled or unknown channels: {sorted(extra_channels)}")
         self.sample_ids = {
             channel.channel: supplied_sample_ids.get(channel.channel)
             or channel.channel
@@ -331,6 +333,7 @@ class ELMatrixRunner(PLRunnerMixin):
         self._active_ae_metadata: dict[str, Any] = {}
         self._active_capture_settings = self.plan.matrix
         self._excitation_history: list[dict[str, Any]] = []
+        self._dark_sources_logged: set[str] = set()
 
     def _record_excitation(self, event: str, channel: str = "", **details) -> None:
         self._excitation_history.append({"event": event, "channel": channel,
@@ -502,13 +505,17 @@ class ELMatrixRunner(PLRunnerMixin):
         profiles = tuple(profiles)
         self.plan.register_dark_profiles(profiles, repeats)
         for gain, exposure in profiles:
-            append_manifest(self.run_directory / "dark_profile_sources.csv", {
+            source_row = {
                 "Gain": gain, "ExposureMs": exposure, "RequiredRepeats": repeats,
                 "SourceMeasurementType": source_mode,
                 "Channel": "ALL" if channel is None else channel.channel,
                 "ExposureMode": getattr(self._active_capture_settings, "exposure_mode", "auto"),
                 "AutoExposure": self._auto_dark_profiles.get((gain, exposure), {}),
-            })
+            }
+            source_key = json.dumps(source_row, sort_keys=True, ensure_ascii=False)
+            if source_key not in self._dark_sources_logged:
+                append_manifest(self.run_directory / "dark_profile_sources.csv", source_row)
+                self._dark_sources_logged.add(source_key)
         missing = {profile: repeats for profile in profiles
                    if self._dark_completed.get(profile, 0) < repeats}
         if not missing:

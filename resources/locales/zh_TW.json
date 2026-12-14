@@ -1503,5 +1503,6 @@
   "settings.recovery_detail": "設定檔 {path}：{detail}",
   "measurement.emergency_pending": "Emergency 安全關閉進行中，尚未完成確認。",
   "recipe.migration_default_area": "缺少 geometry.active_area_cm2，已採用預設 {value} cm²；請核對有效面積。",
-  "update.recovery_failed": "更新／復原尚未完成，設備操作保持停用。請保留紀錄並先確認所有更新程序已停止，再由維護人員復原。\n詳細：{detail}\n紀錄：{path}"
+  "update.recovery_failed": "更新／復原尚未完成，設備操作保持停用。請保留紀錄並先確認所有更新程序已停止，再由維護人員復原。\n詳細：{detail}\n紀錄：{path}",
+  "logs.export_inventory": "匯出包內 export_inventory.json 列出所有檔案與截短／省略原因。分享前請檢查內容及截圖。"
 }

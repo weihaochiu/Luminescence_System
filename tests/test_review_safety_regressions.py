@@ -1,6 +1,5 @@
 """Regression cases independently reproduced from the V1.14.1 review."""
-from dataclasses import asdict, replace
-from pathlib import Path
+from dataclasses import asdict
 from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch

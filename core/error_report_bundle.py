@@ -15,6 +15,7 @@ from urllib.parse import quote, urlencode
 import zipfile
 
 from .error_context import REDACTED, SENSITIVE_FRAGMENTS, sanitize_text
+from .export_redaction import identifier_key, sanitize_export_text
 
 MAX_LOG_FILE = 2 * 1024 * 1024
 MAX_LOG_TOTAL = 8 * 1024 * 1024
@@ -40,7 +41,9 @@ def prune_report_bundles(root: Path, protected: set[Path] | None = None) -> None
             continue
         for path in (bundle, bundle.parent / "email.eml", bundle.parent / "email.txt"):
             if not path.is_symlink() and path.resolve().parent == bundle.parent.resolve():
-                path.unlink(missing_ok=True)
+                if path.exists():
+                    path.unlink()
+                    logging.getLogger(__name__).info("REPORT_RETENTION removed=%s keep_recent=%d", path, MAX_REPORT_BUNDLES)
         try:
             bundle.parent.rmdir()
         except OSError:
@@ -49,11 +52,11 @@ def prune_report_bundles(root: Path, protected: set[Path] | None = None) -> None
 
 def _redact(value):
     if isinstance(value, dict):
-        return {str(key): REDACTED if any(part in str(key).casefold() for part in SENSITIVE_FRAGMENTS)
+        return {str(key): REDACTED if identifier_key(key) or any(part in str(key).casefold() for part in SENSITIVE_FRAGMENTS)
                 else _redact(item) for key, item in value.items()}
     if isinstance(value, (list, tuple)):
         return [_redact(item) for item in value]
-    return sanitize_text(value) if isinstance(value, str) else value
+    return sanitize_export_text(value) if isinstance(value, str) else value
 
 
 class RecentLogBuffer(logging.Handler):
@@ -137,7 +140,7 @@ def collect_logs(directory: Path, *, only_logs: bool = False) -> tuple[dict[str,
             if truncated:
                 # Drop the first, possibly incomplete secret-bearing line.
                 text = "[Earlier log content omitted: size limit]\n" + text.partition("\n")[2]
-            files[name] = sanitize_text(text)
+            files[name] = sanitize_export_text(text)
             inventory.append({"file": name, "source_bytes": size,
                               "copied_bytes": len(data), "truncated": truncated})
         except OSError as exc:
@@ -162,8 +165,8 @@ def create_error_bundle(root: Path, payload: dict, diagnostics: str,
         metadata = dict(payload, logs=inventory, logs_collected_at=datetime.now().astimezone().isoformat())
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
             archive.writestr("report.json", json.dumps(_redact(metadata), ensure_ascii=False, indent=2))
-            archive.writestr("diagnostics.txt", sanitize_text(diagnostics))
-            archive.writestr("event/at_error.log", sanitize_text(recent_log))
+            archive.writestr("diagnostics.txt", sanitize_export_text(diagnostics))
+            archive.writestr("event/at_error.log", sanitize_export_text(recent_log))
             for name, text in logs.items():
                 archive.writestr(name, text)
             if screenshot:

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 """Relay-specific main-window coordination, kept outside the general coordinator."""
 
-from PySide6.QtWidgets import QDialog, QMessageBox
+from PySide6.QtWidgets import QDialog
 
 from core.i18n import tr
 
@@ -31,7 +31,6 @@ class MainWindowRelayMixin:
 
     def toggle_white_light(self) -> None:
         try:
-            group = self.relay_settings_store.settings.group("white_light")
             state = self.relay_service.group_state("white_light")
             if state is RelayState.ON:
                 self.relay_service.group_off("white_light", "main_window")

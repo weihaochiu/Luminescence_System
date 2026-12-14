@@ -6,10 +6,8 @@ import unittest
 from dataclasses import asdict
 from pathlib import Path
 from threading import Event
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import numpy as np
 from PySide6.QtCore import QTimer
 
 from gui.camera_ae_calibration import AECalibrationProfileStore, build_calibration_profile

@@ -1503,5 +1503,6 @@
   "settings.recovery_detail": "Settings file {path}: {detail}",
   "measurement.emergency_pending": "Emergency shutdown is in progress; verification is not complete.",
   "recipe.migration_default_area": "Missing geometry.active_area_cm2: defaulted to {value} cm². Review the active area.",
-  "update.recovery_failed": "Update/recovery is incomplete. Equipment controls remain disabled. Preserve records, confirm all update processes have stopped, and have maintenance restore the installation.\nDetails: {detail}\nLogs: {path}"
+  "update.recovery_failed": "Update/recovery is incomplete. Equipment controls remain disabled. Preserve records, confirm all update processes have stopped, and have maintenance restore the installation.\nDetails: {detail}\nLogs: {path}",
+  "logs.export_inventory": "export_inventory.json lists files and truncation or omission reasons. Review contents and screenshots before sharing."
 }

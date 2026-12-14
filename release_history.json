@@ -2,6 +2,24 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.14.6",
+      "date": "2026-12-15",
+      "changes": {
+        "zh-TW": [
+          "修正空 CSV 表頭與欄位順序、Dark 來源重複及無關 JSON 造成 Pixel CSV 失敗；拒絕未啟用通道的 sample ID。",
+          "錯誤報告驗證 ZIP，重複診斷去重；Log 匯出附截短／省略清單，並遮蔽可辨識的路徑、樣品 ID 與序號。",
+          "影像發布中斷保留 pending 提示；支援的檔案系統同步目錄，保留原始量測資料供稽核。",
+          "清理自有程式未使用 import／變數，更新保留參數驗證及分享資料限制文件。"
+        ],
+        "en-US": [
+          "Fix empty CSV headers and column order, duplicate Dark provenance and unrelated JSON blocking Pixel CSV; reject sample IDs for inactive channels.",
+          "Validate report ZIPs and deduplicate diagnostics; include export omission inventory and redact recognizable paths, sample IDs and serials.",
+          "Retain a pending notice after interrupted capture publication and sync directories where supported while preserving original measurement evidence.",
+          "Remove unused application imports and variables; update retained-setting validation and data-sharing documentation."
+        ]
+      }
+    },
+    {
       "version": "1.14.5",
       "date": "2026-12-15",
       "changes": {

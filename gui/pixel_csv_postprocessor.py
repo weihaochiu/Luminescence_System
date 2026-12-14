@@ -218,15 +218,22 @@ class PixelCSVPostprocessor:
                         if not path.is_file():
                             raise PixelCSVPostprocessError(f"Missing capture metadata: {path}")
                         expected.add(path.resolve())
-        for path in sorted(self.run_directory.rglob("*.json")):
+        # A present manifest is the authoritative capture inventory. Legacy
+        # directories without one are discovered from valid capture sidecars.
+        candidates = sorted(expected) if self.measurement_manifest_path.is_file() else sorted(self.run_directory.rglob("*.json"))
+        for path in candidates:
             if path.name in {"measurement_snapshot.json", "postprocess_status.json"}:
                 continue
             try:
                 payload = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
-                raise PixelCSVPostprocessError(f"Unreadable run metadata: {path}: {exc}") from exc
+                if path.resolve() in expected or any(path.with_suffix(suffix).exists() for suffix in (".tiff", ".png", ".jpg")):
+                    raise PixelCSVPostprocessError(f"Unreadable capture metadata: {path}: {exc}") from exc
+                continue
             if not isinstance(payload, dict):
-                raise PixelCSVPostprocessError(f"Invalid run metadata object: {path}")
+                if path.resolve() in expected:
+                    raise PixelCSVPostprocessError(f"Invalid capture metadata object: {path}")
+                continue
             if payload.get("MeasurementType") in {"DARK", "EL", "PL_OC", "PL_SC"}:
                 if require_tiff and not payload.get("RawTiffPath"):
                     raise PixelCSVPostprocessError(f"Capture has no scientific TIFF: {path}")

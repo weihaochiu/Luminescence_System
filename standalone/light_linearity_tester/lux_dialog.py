@@ -6,7 +6,7 @@ from time import monotonic
 
 from PySide6.QtCore import Qt, Signal, QTimer
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QLabel,
-                              QLineEdit, QMessageBox, QPushButton, QTableWidget,
+                              QLineEdit, QMessageBox, QTableWidget,
                               QTableWidgetItem, QVBoxLayout)
 from .calibration import LightCalibration
 from .lux_reference import load_capture, required_levels

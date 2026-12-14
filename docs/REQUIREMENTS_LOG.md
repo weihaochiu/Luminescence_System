@@ -819,3 +819,10 @@
 - 第 6–21 項已逐項獨立核對，採納與不採納原因見 MUSE_REVIEW_V4.md。
 - 改善 Emergency 原子提交／失敗重試、極性失敗稽核、Recipe／Relay 驗證、Dark 容差與 watchdog、ROI 恢復及更新失敗封鎖。
 - 未建立缺乏受信金鑰政策的簽章；未任意解除逾時 SDK 操作的互斥或捏造 frame_info 欄位。
+
+
+# 2026-12-15 — Muse V4 第三批（1.14.6）
+
+- 核對第 22–38 項（28 已於第一批處理），逐項結論見 MUSE_REVIEW_V4.md。
+- 修正 CSV/header、metadata 範圍、Dark 來源去重、sample channel 驗證、ZIP 失敗及診斷去重；匯出 inventory／遮蔽、殘留發布提示與可用系統的目錄同步。
+- 清理自有程式 lint 並更新保留參數驗證說明；既有 enum 去重不改，manifest 效能與感測器範圍保留已驗證邊界。

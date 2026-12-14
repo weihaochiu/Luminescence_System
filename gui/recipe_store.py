@@ -560,16 +560,7 @@ class Recipe:
             errors.extend(self._validate_el_matrix(global_safety))
         errors.extend(self.pl.validate(global_safety))
 
-        maximum_current_ma = float(
-            getattr(global_safety, "maximum_current_a", 0.050)
-        ) * 1000.0
         maximum_voltage_v = float(getattr(global_safety, "maximum_voltage_v", 5.0))
-        maximum_power_mw = float(
-            getattr(global_safety, "maximum_power_w", 0.150)
-        ) * 1000.0
-        maximum_voltage_compliance_v = float(
-            getattr(global_safety, "maximum_voltage_compliance_v", maximum_voltage_v)
-        )
         maximum_current_compliance_ma = float(
             getattr(global_safety, "maximum_current_compliance_a", 0.050)
         ) * 1000.0

@@ -3,6 +3,7 @@ from __future__ import annotations
 """Local log snapshots and a background ZIP export action for Settings."""
 
 from datetime import datetime
+import json
 import logging
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ from PySide6.QtCore import QObject, QRunnable, QStandardPaths, QThreadPool, Sign
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox
 
+from core.export_redaction import sanitize_export_text
 from core.i18n import i18n, tr
 from core.error_report_bundle import collect_logs
 
@@ -36,7 +38,7 @@ def create_log_zip(log_directory: Path, destination: Path) -> int:
     destination = destination.resolve()
     if destination.suffix.lower() != ".zip":
         raise ValueError("The log archive must have a .zip extension")
-    files, _inventory = collect_logs(source, only_logs=True)
+    files, inventory = collect_logs(source, only_logs=True)
     if not files:
         raise NoLogsError()
     archive_path = None
@@ -53,6 +55,7 @@ def create_log_zip(log_directory: Path, destination: Path) -> int:
             with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED, strict_timestamps=False) as archive:
                 for name in files:
                     archive.write(snapshot / name, name)
+                archive.writestr("export_inventory.json", json.dumps([{key: sanitize_export_text(value) if isinstance(value, str) else value for key, value in entry.items()} for entry in inventory], ensure_ascii=False, indent=2))
             os.replace(archive_path, destination)
             return len(files)
     finally:
@@ -149,6 +152,7 @@ class LogExportController(QObject):
     def _completed(self, path: str, count: int) -> None:
         if self._finish():
             message = tr("logs.export_complete", path=path, count=count)
+            message += "\n" + tr("logs.export_inventory")
             self.window.status_message.setText(message)
             QMessageBox.information(self.window, tr("logs.export"), message)
 

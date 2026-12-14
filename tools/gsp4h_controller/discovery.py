@@ -7,7 +7,7 @@ from threading import Event
 from typing import Callable
 
 from .controller import Log, Transport
-from .protocol import ControllerError, brightness_command, mode_command, parse_brightness, parse_mode
+from .protocol import brightness_command, mode_command, parse_brightness, parse_mode
 
 
 class ScanCancelled(Exception):

@@ -407,3 +407,10 @@ ROI adapter 在定位期間共享 session。正式量測建立全新 adapter，�
 - SMU Emergency 以同一 lock 預留 submission、設定 latch 並清除 completion／舊成功狀態；提交失敗釋放 reservation 但保留輸出禁止，可重試。
 - 更新 bootstrap 在 pending 資料不可信時阻擋 GUI；helper hash 只驗內容一致性，不等同獨立簽章。recovery_failed UI 維持停用，不以 rolled_back 顯示。
 - 相機 maintenance 逾時不釋放排隊的 SDK 工作；每次新量測建立新 bridge，重新連接前必須讓 owner 工作結束，卡死需重啟。
+
+
+### V1.14.6 輸出與分享邊界
+
+- `output_atomic` 驗證 append CSV 欄位並處理空檔；支援的 POSIX 系統同步 rename 後目錄。capture 以 pending notice 記錄發布清單，metadata 最後發布，完成才移除 notice；仍不是多檔交易，Windows 不宣稱目錄 fsync 保證。
+- Pixel CSV 以 measurement manifest 的 capture 清單為準。Dark provenance 去除完全相同列但保留不同用途；manifest 保留原子全檔重寫，O(n²) 為已知長跑限制。
+- `core.export_redaction` 僅用於分享輸出，本機與量測原始稽核資料不變；文字規則不保證截圖、檔名與無標籤識別資訊匿名。Log ZIP 含完整省略 inventory，報告輪替寫入 log。

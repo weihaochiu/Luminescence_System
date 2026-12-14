@@ -72,3 +72,6 @@ SMU／Relay／光源的 OFF 必須由設備確認。Emergency 執行期間禁止
 - `run_ruler_scale_calibration_tester.bat`：獨立尺規比例驗證。
 
 不同 Gain 的定量合併仍需增益校準；MONO16 檔案本身不代表已完成相機線性、熱像素、光學幾何或樣品響應校準。
+
+
+V1.14.6 起 Log ZIP 附 `export_inventory.json`，列出截短／省略檔案，文字匯出遮蔽可辨識路徑與樣品／序號。原始 run 目錄仍含完整路徑、sample ID 與 traceback；圖片、檔名及無標籤資訊需要分享前檢查。若看到 `.capture-*.pending.json`，表示發布可能中斷，請保留並核對 metadata／hash，不要把殘留影像當完成資料。詳見 [逐項核對與復原限制](docs/MUSE_REVIEW_V4.md)。

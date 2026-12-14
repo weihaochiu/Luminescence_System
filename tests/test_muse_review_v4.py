@@ -66,6 +66,7 @@ class MuseReviewTests(unittest.TestCase):
         from tests.test_close_safety import close_fixture, FakeCloseEvent
         from gui.main_window_close import closeEvent
         window, events = close_fixture([True])
+        window._cancel_auto_capture = lambda: events.append("CANCEL_CAPTURE")
         window.smu_manager.control = SimpleNamespace(request_emergency_off=lambda: events.append("OFF_REQUEST"))
         window.relay_service.safe_white_light_off = lambda _: True
         window.relay_service.safe_smu_output_channels_off = lambda _: True
@@ -73,6 +74,7 @@ class MuseReviewTests(unittest.TestCase):
             isRunning=lambda: "WAIT" not in events, wait=lambda _: events.append("WAIT"))
         closeEvent(window, FakeCloseEvent())
         self.assertLess(events.index("OFF_REQUEST"), events.index("WAIT"))
+        self.assertLess(events.index("CANCEL_CAPTURE"), events.index("WAIT"))
 
     def test_pending_emergency_is_presented_as_pending(self):
         from gui.emergency_manager import EmergencyReport
@@ -298,3 +300,126 @@ class MuseReviewTests(unittest.TestCase):
                        if "POLARITY_DECISION " in line]
             self.assertEqual("FAILED", records[-1]["decision_status"])
             self.assertTrue(records[-1]["failure_detail"])
+
+    def test_unknown_combo_value_does_not_accumulate_on_reload(self):
+        from PySide6.QtWidgets import QComboBox
+        from gui.recipe_dialog_logic import RecipeDialogLogicMixin
+        combo = QComboBox()
+        combo.addItem("Known", "known")
+        for _ in range(10):
+            RecipeDialogLogicMixin._set_combo_data(None, combo, "unknown")
+        self.assertEqual(2, combo.count())
+
+    def test_error_evidence_is_deduplicated_despite_display_prefix(self):
+        from core.error_context import ErrorContext
+        from core.error_presentation import event_summary
+        event = SimpleNamespace(message_key="test", message="實際觀察：USB timeout",
+                                context=ErrorContext.build({"actual": "USB timeout"}, exception=RuntimeError("USB timeout")))
+        self.assertEqual(1, event_summary(event).count("USB timeout"))
+
+    def test_empty_csv_gets_header_and_reordered_keys_remain_aligned(self):
+        import csv
+        from gui.output_atomic import append_point_csv
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "points.csv"
+            path.touch()
+            append_point_csv(path, {"V": 1, "I": 2})
+            append_point_csv(path, {"I": 3, "V": 4})
+            before = path.read_bytes()
+            with self.assertRaises(ValueError):
+                append_point_csv(path, {"V": 5, "A": 6})
+            self.assertEqual(before, path.read_bytes())
+            with path.open(encoding="utf-8-sig", newline="") as stream:
+                self.assertEqual([{"V": "1", "I": "2"}, {"V": "4", "I": "3"}], list(csv.DictReader(stream)))
+
+    def test_unrelated_corrupt_json_does_not_abort_manifest_captures(self):
+        import json
+        from tests import test_pixel_csv_postprocessor as pixels
+        from gui.measurement_output import append_manifest
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pixels._snapshot(root, raw=True, corrected=False, normalized=False)
+            capture = pixels._capture(root, "el", "EL", 10)
+            append_manifest(root / "measurement_manifest.csv", json.loads(capture.read_text()))
+            (root / "unrelated.json").write_text("{broken")
+            self.assertEqual("completed", pixels.PixelCSVPostprocessor(root, pixels.SAFE).run()["status"])
+
+    def test_corrupt_report_archive_reports_failure_without_replacing_previous(self):
+        from gui.error_report import ErrorReportDialog
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "bad.zip"
+            path.write_bytes(b"broken")
+            previous = Path(folder) / "previous.zip"
+            owner = SimpleNamespace(task=object(), _closed=False, attachment=previous, failed=Mock())
+            ErrorReportDialog.bundle_ready(owner, path)
+            owner.failed.assert_called_once()
+            self.assertEqual(previous, owner.attachment)
+
+    def test_log_export_discloses_omitted_and_truncated_files(self):
+        import json
+        import zipfile
+        from gui.log_export import create_log_zip
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "first.log").write_text("one\n" * 200)
+            (root / "second.log").write_text("two\n" * 200)
+            with patch("core.error_report_bundle.MAX_LOG_FILES", 1), patch("core.error_report_bundle.MAX_LOG_FILE", 30):
+                create_log_zip(root, root / "out.zip")
+            with zipfile.ZipFile(root / "out.zip") as archive:
+                inventory = json.loads(archive.read("export_inventory.json"))
+            self.assertTrue(any(item.get("truncated") for item in inventory))
+            self.assertTrue(any(item.get("status") == "omitted_size_limit" for item in inventory))
+
+    def test_export_redacts_paths_identifiers_and_retains_local_diagnostics(self):
+        from core.export_redaction import sanitize_export_text
+        from core.error_context import sanitize_text
+        value = 'sample_id="sample-123" serial_number=SN987 File "C:\\Users\\Alice\\My Samples\\x.py" /home/alice/x.py USB0::vendor::SN987::INSTR'
+        result = sanitize_export_text(value)
+        for secret in ("sample-123", "SN987", "Alice", "/home/alice"):
+            self.assertNotIn(secret, result)
+        self.assertIn("Alice", sanitize_text(value))
+
+    def test_repeated_dark_source_call_does_not_duplicate_identical_provenance(self):
+        import csv
+        from tests.test_recipe_auto_exposure import auto_recipe, AutoHardware
+        from gui.el_matrix_runner import ELMatrixRunner
+        with tempfile.TemporaryDirectory() as folder:
+            runner = ELMatrixRunner(auto_recipe(), AutoHardware(), folder,
+                                    report_progress=lambda _: None, is_cancel_requested=lambda: False)
+            runner._dark_completed[(100, 1)] = 1
+            for _ in range(3):
+                runner._ensure_dark_profiles([(100, 1)], 1, source_mode="EL", channel=None)
+            runner._ensure_dark_profiles([(100, 1)], 1, source_mode="PL_OC", channel=None)
+            with (runner.run_directory / "dark_profile_sources.csv").open(encoding="utf-8-sig", newline="") as stream:
+                self.assertEqual(["EL", "PL_OC"], [row["SourceMeasurementType"] for row in csv.DictReader(stream)])
+
+    def test_disabled_channel_sample_id_is_rejected(self):
+        from tests.test_recipe_auto_exposure import auto_recipe, AutoHardware
+        from gui.el_matrix_runner import ELMatrixRunner
+        with tempfile.TemporaryDirectory() as folder, self.assertRaisesRegex(ValueError, "disabled or unknown"):
+            ELMatrixRunner(auto_recipe(), AutoHardware(), folder, sample_ids={"CH1": "one", "CH4": "extra"},
+                           report_progress=lambda _: None, is_cancel_requested=lambda: False)
+
+    def test_interrupted_capture_publication_retains_recovery_notice(self):
+        import json
+        import numpy as np
+        from gui.measurement_output import save_matrix_capture
+        from tests.test_el_matrix import _small_recipe
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            original = Path.replace
+            options = _small_recipe(1).output
+            options.format_jpg_with_footer = False
+            def fail_metadata(path, target):
+                if Path(target) == root / "capture.json":
+                    raise OSError("metadata publish interrupted")
+                return original(path, target)
+            with patch.object(Path, "replace", fail_metadata), self.assertRaisesRegex(OSError, "interrupted"):
+                save_matrix_capture(np.zeros((3, 4), dtype=np.uint16), None, root / "capture",
+                                    {"MeasurementType": "EL", "SensorBitDepth": 12, "RawValueAlignment": "right"},
+                                    options)
+            self.assertTrue((root / "capture.tiff").exists())
+            self.assertFalse((root / "capture.json").exists())
+            notices = list(root.glob(".capture-*.pending.json"))
+            self.assertEqual(1, len(notices))
+            self.assertIn("capture.tiff", json.loads(notices[0].read_text())["products"])

@@ -46,7 +46,7 @@ class LogArchiveTests(unittest.TestCase):
         self.assertEqual(2, create_log_zip(self.logs, self.destination))
         with zipfile.ZipFile(self.destination) as archive:
             self.assertIsNone(archive.testzip())
-            self.assertEqual({"logs/" + name for name in expected if ".log" in name}, set(archive.namelist()))
+            self.assertEqual({"logs/" + name for name in expected if ".log" in name}, set(archive.namelist()) - {"export_inventory.json"})
             for name, content in original_bytes.items():
                 if ".log" in name:
                     self.assertEqual(content, archive.read("logs/" + name))
@@ -67,7 +67,7 @@ class LogArchiveTests(unittest.TestCase):
         destination.write_bytes(b"replace me")
         self.assertEqual(1, create_log_zip(self.logs, destination))
         with zipfile.ZipFile(destination) as archive:
-            self.assertEqual(["logs/current.log"], archive.namelist())
+            self.assertEqual(["logs/current.log", "export_inventory.json"], archive.namelist())
 
     def test_compression_failure_preserves_destination_and_removes_partial_zip(self) -> None:
         (self.logs / "current.log").write_text("current")

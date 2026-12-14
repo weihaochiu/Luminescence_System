@@ -309,6 +309,15 @@ class ErrorReportDialog(QDialog):
             self._remove_bundle(attachment)
             self.deleteLater()
             return
+        try:
+            with zipfile.ZipFile(attachment) as archive:
+                contents = "\n".join(archive.namelist())
+                if archive.testzip() is not None:
+                    raise zipfile.BadZipFile("Report archive failed CRC verification")
+        except (OSError, zipfile.BadZipFile, RuntimeError) as exc:
+            LOG.exception("Invalid generated report archive: %s", attachment)
+            self.failed(sanitize_text(exc))
+            return
         self._remove_bundle(self.attachment)
         self.attachment = attachment
         try:
@@ -318,8 +327,6 @@ class ErrorReportDialog(QDialog):
             } | {attachment})
         except OSError:
             LOG.exception("Unable to prune older generated reports")
-        with zipfile.ZipFile(attachment) as archive:
-            contents = "\n".join(archive.namelist())
         self.path_label.setText(str(attachment) + "\n" + contents)
         self.set_ready(True)
         self.retranslate()

@@ -14,7 +14,7 @@ from PySide6.QtCore import QThread
 from PySide6.QtSerialPort import QSerialPort
 
 from qt_test_utils import ensure_qapplication
-from tools.gsp4h_controller.controller import EnableCancelled, LightController, LightState
+from tools.gsp4h_controller.controller import EnableCancelled, LightController
 from tools.gsp4h_controller.discovery import PortInfo, ScanCancelled, scan_ports
 from tools.gsp4h_controller.protocol import (
     ControllerError, brightness_command, mode_command, parse_brightness, parse_mode,

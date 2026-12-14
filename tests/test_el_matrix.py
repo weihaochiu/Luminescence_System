@@ -32,7 +32,6 @@ from gui.el_matrix_runner import (
 )
 from gui.measurement_snapshot import (
     build_el_matrix_snapshot,
-    snapshot_payload,
     verify_snapshot_hash,
 )
 from gui.measurement_output import (
@@ -458,7 +457,7 @@ class ELMatrixRecipeAndPlanTests(unittest.TestCase):
             finally:
                 dialog.close()
 
-    def test_dialog_inactive_invalid_values_are_ignored_but_active_values_fail(self) -> None:
+    def test_disabled_editor_text_preserves_saved_valid_values_but_active_input_is_checked(self) -> None:
         recipe = Recipe()
         recipe.el_matrix.current_density_ma_cm2 = [2.0, 4.0]
         recipe.el_matrix.voltage_v = [0.8, 1.0, 1.2]
@@ -699,13 +698,13 @@ class ELMatrixRunnerTests(unittest.TestCase):
                     is_cancel_requested=lambda: False,
                 ).run()
                 run_directory = Path(result["output_directory"])
-                metadata_path = next(
+                metadata_path = next(iter(sorted(
                     run_directory.rglob(
                         "*_V1.0_*.json"
                         if output_mode == "voltage"
                         else "*_J10_*.json"
                     )
-                )
+                )))
                 metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
                 footer = "\n".join(format_el_footer(metadata))
                 with (run_directory / "measurement_manifest.csv").open(
@@ -1504,7 +1503,7 @@ class MeasurementSnapshotAndPreflightTests(unittest.TestCase):
         from core.i18n import Language, configure_i18n, set_language
         from gui.dialogs.error_dialog import ErrorDialog
         from tests.qt_test_utils import ensure_qapplication
-        app = ensure_qapplication()
+        ensure_qapplication()
         self.addCleanup(configure_i18n, None)
         recipe = _small_recipe(1)
         camera = {"ImageWidth": 4, "ImageHeight": 3}

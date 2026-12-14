@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-import json
 from pathlib import Path
-import re
 from threading import Event
 from time import monotonic
 from typing import Any, Callable, Protocol
@@ -15,7 +13,6 @@ import tifffile
 
 from .analysis import CameraLinearityAnalyzer
 from .capture_manifest import CaptureManifest, atomic_write_json, sha256_file
-from .capture_plan import capture_timeout_s
 from .models import CaptureCondition, CapturePlan, FrameType, ROI
 from .settings import QualificationCriteria
 

@@ -18,7 +18,7 @@ from .capture import LightCaptureRunner, VerifiedCameraAdapter
 from .plan import LightPlan, Retention
 from .messages import msg
 from .paths import DATA_ROOT, LEGACY_DATA_ROOT
-from .automatic import AutomaticCaptureRunner, AutomaticSettings, REQUESTED_GAINS
+from .automatic import AutomaticCaptureRunner, REQUESTED_GAINS
 from .lux_reference import attach_lux
 from .lux_dialog import LuxDialog
 

@@ -13,7 +13,6 @@ from gui.app import _configure_logging
 from gui.log_export import create_log_zip
 from gui.measurement_worker import MeasurementCancelled
 from gui.polarity_measurement import PolarityWiringSession, WiringSelection
-from gui.smu_control import SMUOwnership
 from tests import test_smu_manual_sequence as sequence
 
 
