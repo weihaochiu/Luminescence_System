@@ -1482,6 +1482,32 @@ class MeasurementSnapshotAndPreflightTests(unittest.TestCase):
         self.assertTrue(any("scientific MONO16" in item for item in errors))
         self.assertTrue(any("uint16 H×W frame" in item for item in errors))
 
+    def test_preflight_disk_shortfall_reaches_primary_error_dialog(self) -> None:
+        from core.error_reporter import ErrorReporter
+        from core.i18n import Language, configure_i18n, set_language
+        from gui.dialogs.error_dialog import ErrorDialog
+        from tests.qt_test_utils import ensure_qapplication
+        app = ensure_qapplication()
+        self.addCleanup(configure_i18n, None)
+        recipe = _small_recipe(1)
+        camera = {"ImageWidth": 4, "ImageHeight": 3}
+        with tempfile.TemporaryDirectory() as directory:
+            for language in (Language.ZH_TW, Language.EN_US):
+                set_language(language, persist=False)
+                with patch("gui.el_matrix_preflight.estimate_required_bytes", return_value=187224440832), \
+                     patch("gui.el_matrix_preflight.shutil.disk_usage", return_value=SimpleNamespace(free=68019777536)):
+                    errors = collect_preflight_errors(
+                        recipe, smu_metadata={"connected": True, "supported": True,
+                            "manufacturer": "Keysight Technologies", "model": "B2901BL"},
+                        smu_output_confirmed_off=True, relay_connected=True, relay_settings=RelaySettings.defaults(),
+                        camera_connected=True, camera_snapshot=camera, current_camera=camera, output_root=directory)
+                event = ErrorReporter().report("MEAS-101", present=False, context={"actual": errors})
+                dialog = ErrorDialog(event)
+                self.addCleanup(dialog.close)
+                for value in (directory, "174.37 GiB", "63.35 GiB", "111.02 GiB", "187224440832", "68019777536"):
+                    self.assertIn(value, dialog.message_label.text())
+                self.assertTrue(dialog.details_edit.isHidden())
+
 
 class _FakeCameraController(QObject):
     frame_ready = Signal(QImage)

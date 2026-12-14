@@ -65,6 +65,18 @@ class ErrorCenterTests(unittest.TestCase):
         set_language(Language.EN_US, persist=False)
         self.assertEqual("Error Codes & Troubleshooting", self.dialog.windowTitle())
 
+    def test_history_preserves_exact_event_evidence_across_refresh_and_language(self) -> None:
+        first = self.reporter.report("MEAS-101", present=False, context={"actual": ["disk shortfall 111 GiB"]})
+        self.dialog._on_history_selected(0, 0, -1, -1)
+        self.reporter.report("MEAS-101", present=False, context={"actual": "missing sample ID"})
+        set_language(Language.EN_US, persist=False)
+        self.assertIs(first, self.dialog._selected_event)
+        self.assertIn("disk shortfall 111 GiB", self.dialog.history_details.toPlainText())
+        self.assertNotIn("missing sample ID", self.dialog.history_details.toPlainText())
+        self.reporter.clear_history()
+        self.assertEqual("", self.dialog.history_details.toPlainText())
+        self.assertFalse(self.dialog.report_button.isEnabled())
+
 
 if __name__ == "__main__":
     unittest.main()

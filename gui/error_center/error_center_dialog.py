@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLineEdit,
+    QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSplitter,
@@ -88,6 +89,10 @@ class ErrorCenterDialog(QDialog):
         self.history_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         history_layout = QVBoxLayout(self.history_page)
         history_layout.addWidget(self.history_table)
+        self.history_details = QPlainTextEdit()
+        self.history_details.setReadOnly(True)
+        self.history_details.setObjectName("historyEventSummary")
+        history_layout.addWidget(self.history_details)
         self.report_button = QPushButton()
         self.report_button.setObjectName("reportHistoryErrorButton")
         self.report_button.setVisible(report_opener is not None)
@@ -152,11 +157,13 @@ class ErrorCenterDialog(QDialog):
         history = self.reporter.history()
         if 0 <= row < len(history):
             self._selected_event = history[row]
+            self.history_details.setPlainText(self._selected_event.operator_summary)
             self.report_button.setEnabled(True)
             self.open_code(self._selected_event.code)
             self.tabs.setCurrentWidget(self.history_page)
         else:
             self._selected_event = None
+            self.history_details.clear()
             self.report_button.setEnabled(False)
 
     def _report_selected(self) -> None:
@@ -165,6 +172,7 @@ class ErrorCenterDialog(QDialog):
 
     def refresh_history(self) -> None:
         history = self.reporter.history()
+        self.history_table.blockSignals(True)
         if self._selected_event is not None and not any(
             event.event_id == self._selected_event.event_id for event in history
         ):
@@ -175,6 +183,10 @@ class ErrorCenterDialog(QDialog):
             values = (event.context.timestamp, event.code, tr(f"errors.severity.{event.severity.value}"), event.title)
             for column, value in enumerate(values):
                 self.history_table.setItem(row, column, QTableWidgetItem(value))
+            if self._selected_event is not None and event.event_id == self._selected_event.event_id:
+                self.history_table.selectRow(row)
+        self.history_table.blockSignals(False)
+        self.history_details.setPlainText(self._selected_event.operator_summary if self._selected_event else "")
 
     def open_code(self, code: str) -> bool:
         self.tabs.setCurrentWidget(self.codes_page)

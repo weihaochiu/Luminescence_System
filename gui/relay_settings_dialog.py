@@ -251,7 +251,8 @@ class RelaySettingsDialog(QDialog):
         try:
             (self.service.channel_on if state else self.service.channel_off)(channel, "manual_channel")
         except RelayError as exc:
-            report_error(self, "REL-203", context={"operation": "manual_relay_channel"}, exception=exc)
+            report_error(self, "REL-203", context={"operation": "manual_relay_channel", "channel": channel,
+                                                  "expected": "ON" if state else "OFF"}, exception=exc)
         self._refresh_statuses()
 
     def _selected_group_id(self) -> str | None:
@@ -273,7 +274,8 @@ class RelaySettingsDialog(QDialog):
                 raise ValueError(tr("relay.group_not_found", group_id=group_id))
             (self.service.group_on if state else self.service.group_off)(group_id, "manual_group", group)
         except (RelayError, ValueError) as exc:
-            report_error(self, "REL-203", context={"operation": "manual_relay_group"}, exception=exc)
+            report_error(self, "REL-203", context={"operation": "manual_relay_group", "channel": group_id,
+                                                  "expected": "ON" if state else "OFF"}, exception=exc)
         self._refresh_statuses()
 
     def _add_group(self) -> None:

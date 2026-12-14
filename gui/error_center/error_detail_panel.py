@@ -55,7 +55,7 @@ class ErrorDetailPanel(QWidget):
             item = self.form.itemAt(row, QFormLayout.ItemRole.LabelRole)
             if item and item.widget():
                 item.widget().setText(tr(key))
-        self.description_heading.setText(tr("error_center.description"))
+        self.description_heading.setText(tr("errors.observed.reference_only"))
         self.causes_heading.setText(tr("errors.possible_causes"))
         self.solutions_heading.setText(tr("errors.recommended_actions"))
         definition = self.definition

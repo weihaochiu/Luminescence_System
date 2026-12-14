@@ -115,10 +115,54 @@ class ErrorDialogTests(unittest.TestCase):
                 self.assertIn("10.6451 mV", QApplication.clipboard().text())
                 self.assertIn("0.0106451", QApplication.clipboard().text())
 
-    def test_generic_polarity_failure_keeps_general_guidance(self) -> None:
+    def test_generic_polarity_failure_shows_observation_without_speculative_causes(self) -> None:
         dialog = self._dialog("MEAS-202")
-        self.assertFalse(dialog.causes_heading.isHidden())
+        self.assertTrue(dialog.causes_heading.isHidden())
+        self.assertIn("UNKNOWN", dialog.message_label.text())
         self.assertTrue(dialog.error_event.causes)
+
+    def test_every_error_code_shows_evidence_without_opening_details(self) -> None:
+        from core.error_registry import default_error_registry
+        from PySide6.QtCore import Qt
+        for definition in default_error_registry.all():
+            with self.subTest(code=definition.code):
+                event = ErrorReporter().report(definition.code, present=False, context={
+                    "actual": ["<device> rejected request", "token=secret"],
+                    "operation": "el_matrix_preflight", "resource": "D:/captures",
+                    "expected": "OFF", "command": ":OUTP?",
+                }, exception=OSError("disk unavailable"))
+                dialog = ErrorDialog(event)
+                self.addCleanup(dialog.close)
+                summary = dialog.message_label.text()
+                for value in ("• <device> rejected request", "D:/captures", "OFF", ":OUTP?", "disk unavailable"):
+                    self.assertIn(value, summary)
+                self.assertNotIn("secret", summary)
+                self.assertEqual(Qt.TextFormat.PlainText, dialog.message_label.textFormat())
+                self.assertTrue(dialog.details_edit.isHidden())
+                self.assertTrue(dialog.causes_heading.isHidden())
+
+    def test_missing_diagnostics_is_explicit_and_language_switches(self) -> None:
+        event = ErrorReporter().report("SYS-001", present=False)
+        dialog = ErrorDialog(event)
+        self.addCleanup(dialog.close)
+        self.assertIn("尚不能確認底層原因", dialog.message_label.text())
+        set_language(Language.EN_US, persist=False)
+        self.assertIn("underlying cause is not yet confirmed", dialog.message_label.text())
+
+    def test_unknown_operation_and_long_check_list_preserve_observed_values(self) -> None:
+        event = ErrorReporter().report("MEAS-101", present=False, context={
+            "actual": ["x" * 2100, "final blocker"], "operation": "future_driver_operation",
+            "raw_samples": [-0.01, 0.02], "measurement_type": "Voc",
+        })
+        dialog = ErrorDialog(event)
+        self.addCleanup(dialog.close)
+        summary = dialog.message_label.text()
+        self.assertIn("final blocker", summary)
+        self.assertIn("future_driver_operation", summary)
+        self.assertNotIn("[errors.operation.", summary)
+        self.assertIn("-0.01", summary)
+        self.assertIn("Voc", summary)
+        self.assertIn("V", summary)
 
     def test_copy_diagnostics_never_copies_credentials(self) -> None:
         event = ErrorReporter().report(

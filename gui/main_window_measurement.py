@@ -538,11 +538,11 @@ def begin_el_matrix_measurement(self: Any) -> None:
     if self.selected_recipe is not None:
         missing = self.measurement_control_bar.missing_sample_channels()
         if missing:
-            channel = missing[0]
             report_error(
                 self,
                 "MEAS-101",
-                context={"operation": "preflight", "channel": channel, "actual": "missing sample ID"},
+                context={"operation": "preflight", "channel": ", ".join(missing),
+                         "actual": tr("preflight.missing_sample_ids", channels=", ".join(missing))},
             )
             return
     errors = _validate_camera_matrix(self)
@@ -561,7 +561,7 @@ def begin_el_matrix_measurement(self: Any) -> None:
         report_error(
             self,
             "MEAS-101",
-            context={"operation": "output_preflight", "actual": "output path not selected"},
+            context={"operation": "output_preflight", "actual": tr("preflight.output_not_selected")},
         )
         return
     resolution_id = recipe.output.resolution_id
@@ -653,7 +653,8 @@ def begin_el_matrix_measurement(self: Any) -> None:
         report_error(
             self,
             "MEAS-101",
-            context={"operation": "el_matrix_preflight", "actual": preflight},
+            context={"operation": "el_matrix_preflight", "actual": preflight,
+                     "resource": output_root, "recipe": recipe.name},
         )
         return
     if frozen_recipe.el_matrix.enabled or frozen_recipe.pl.modes():
@@ -687,7 +688,8 @@ def begin_el_matrix_measurement(self: Any) -> None:
         light_metadata=(self.light_service.metadata_fields()["GSP4H"] if hasattr(self, "light_service") else None),
     )
     if preflight:
-        report_error(self, "MEAS-101", context={"operation": "post_roi_preflight", "actual": preflight})
+        report_error(self, "MEAS-101", context={"operation": "post_roi_preflight", "actual": preflight,
+                                              "resource": output_root, "recipe": recipe.name})
         return
     bridge = getattr(self, "_camera_capture_bridge", None)
     if bridge is None:

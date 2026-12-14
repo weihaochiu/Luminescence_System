@@ -9,6 +9,7 @@ from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import QMessageBox
 
 from core.i18n import tr
+from core.error_context import sanitize_text
 
 
 LOG = logging.getLogger(__name__)
@@ -28,11 +29,12 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
     self._close_in_progress = True
     try:
         self.manual_smu_panel.flush_persistent_settings()
-    except Exception:
+    except Exception as exc:
         LOG.exception("Manual SMU settings flush failed during application close")
         if updating:
             self._cancel_close_after_safety_failure(event)
-            QMessageBox.warning(self, tr("update.title"), tr("update.error.settings"))
+            QMessageBox.warning(self, tr("update.title"), tr("errors.observed.failure_detail",
+                                summary=tr("update.error.settings"), detail=sanitize_text(exc)))
             return
     self.setEnabled(False)
     self._cancel_measurement_for_emergency()
@@ -41,7 +43,8 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
     while not self.smu_manager.confirm_safe_for_close():
         if updating:
             self._cancel_close_after_safety_failure(event)
-            QMessageBox.warning(self, tr("update.title"), tr("update.error.shutdown"))
+            QMessageBox.warning(self, tr("update.title"), tr("errors.observed.shutdown_smu",
+                                detail=sanitize_text(getattr(getattr(self.smu_manager, "control", None), "fault_reason", "unconfirmed") or "unconfirmed")))
             return
         decision = self._unsafe_smu_close_decision()
         if decision == "retry":
@@ -75,22 +78,23 @@ def closeEvent(self: Any, event: QCloseEvent) -> None:  # noqa: N802 - Qt API na
     relay_ok = self.relay_service.shutdown()
     if relay_required and not relay_ok:
         self._cancel_close_after_safety_failure(event)
-        QMessageBox.warning(self, tr("update.title"), tr("update.error.shutdown"))
+        QMessageBox.warning(self, tr("update.title"), tr("errors.observed.shutdown_relay"))
         return
     smu_ok = self.smu_manager.shutdown(safety_confirmed=True)
     if updating and smu_ok is False:
         self._cancel_close_after_safety_failure(event)
-        QMessageBox.warning(self, tr("update.title"), tr("update.error.shutdown"))
+        QMessageBox.warning(self, tr("update.title"), tr("errors.observed.shutdown_session"))
         return
     self.controller.close_camera()
     if updating:
         try:
             from .software_update import launch_installer
             launch_installer(self)
-        except Exception:
+        except Exception as exc:
             LOG.exception("Software update handoff failed")
             self._cancel_close_after_safety_failure(event)
-            QMessageBox.warning(self, tr("update.title"), tr("update.error.handoff"))
+            QMessageBox.warning(self, tr("update.title"), tr("errors.observed.failure_detail",
+                                summary=tr("update.error.handoff"), detail=sanitize_text(exc)))
             return
     event.accept()
 
@@ -111,6 +115,7 @@ def _unsafe_smu_close_decision(self: Any) -> str:
     box.setIcon(QMessageBox.Icon.Critical)
     box.setWindowTitle(tr("errors.SMU-203.title"))
     box.setText(tr("errors.close_smu_unconfirmed"))
+    box.setInformativeText(sanitize_text(getattr(self.smu_manager.control, "fault_reason", "unconfirmed") or "unconfirmed"))
     retry = box.addButton(tr("common.retry_safe_shutdown"), QMessageBox.ButtonRole.ActionRole)
     cancel = box.addButton(tr("common.cancel_close"), QMessageBox.ButtonRole.RejectRole)
     force = box.addButton(tr("common.force_exit"), QMessageBox.ButtonRole.DestructiveRole)

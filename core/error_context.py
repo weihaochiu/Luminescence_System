@@ -85,7 +85,9 @@ class ErrorContext:
             if any(fragment in key.casefold() for fragment in SENSITIVE_FRAGMENTS):
                 value = REDACTED
             if key in known:
-                clean[key] = _bounded(value, MAX_TRACEBACK_LENGTH if key == "traceback" else MAX_TEXT_LENGTH)
+                if key == "actual" and isinstance(value, (list, tuple)):
+                    value = "\n".join(f"• {item}" for item in value)
+                clean[key] = _bounded(value, MAX_TRACEBACK_LENGTH if key in {"traceback", "actual"} else MAX_TEXT_LENGTH)
             else:
                 extra[str(key)] = _bounded(value)
         if subsystem and "subsystem" not in clean:

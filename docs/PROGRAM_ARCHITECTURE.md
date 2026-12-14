@@ -1,5 +1,13 @@
 # EL 量測設備控制程式架構
 
+## 事件證據優先的錯誤呈現（1.12.2）
+
+`core/error_presentation.py` 將已清理的 `ErrorContext` 組成 `ErrorEvent.operator_summary` 與精簡行動說明，供 ErrorDialog 及 ErrorCenter 歷史共用。message_key 專用數值訊息優先；actual／exception 為觀測值，不用字串猜測硬體根因。operation 以雙語標籤配原始識別碼，未知識別碼保留原文。actual 清單於 ErrorContext 建構時逐項展開，最多 12,000 字元，超限明示截斷；其他欄位與密碼遮蔽沿用原有規則。
+
+原始診斷匯出與 registry 代碼定義保留；通用 causes／solutions 只在標示用途的參考頁供查閱。事件歷史以 event_id 保留選取，刷新與語言切換不替換同代碼事件。GUI 呈現使用 PlainText，設備回覆不作 HTML 解譯。
+
+`el_matrix_preflight.py` 在失敗發生時保留磁碟 GiB 比較、輸出路徑、相機超限值與 Relay 衝突資訊；不重新查詢硬體、不改動判斷／安全動作。主視窗關閉訊息補足既有失敗回覆，控制流程不變。
+
 ## 極性失敗數值訊息（1.12.1）
 
 - `PolarityMeasurementResult.failure_translation()` 依量測快照的有效門檻產生低 Voc、低 Jsc 或兩者皆低的翻譯 key／數值參數；保留有正負號的讀值，Voc 換算為 mV。
@@ -25,8 +33,8 @@
 - 每筆 ZIP 在 AppData error_reports 的獨立時間資料夾內，檔名固定 code.zip。report.json 分別記錄事件時間、實際截圖時間、log 收集時間、版本／安裝 commit／工作目錄狀態與缺失／截斷；截圖可排除。磁碟 logs 可比事件更新，另附當時的近期 log。
 - mailto 只帶文字；.eml 內嵌 ZIP、X-Unsent 僅為編輯提示。所有郵件客戶端都保留文字複製、檔案 URL 剪貼簿及手動附檔替代；UI 不把開啟草稿當寄送成功。語言切換更新介面，不覆蓋使用者編輯內容。
 
-文件版本：1.12.1
-對應程式版本：V1.12.1
+文件版本：1.12.2
+對應程式版本：V1.12.2
 最後更新：2026-12-14（UTC+8）
 
 ## Recipe 與手動自動曝光對齊（1.10.1）

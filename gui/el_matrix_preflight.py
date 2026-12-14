@@ -89,7 +89,8 @@ def collect_preflight_errors(
     manufacturer = str(smu_metadata.get("manufacturer", "")).casefold()
     model = str(smu_metadata.get("model", "")).casefold()
     if "keysight" not in manufacturer or not model.startswith("b29"):
-        errors.append(tr("preflight.smu_identity_mismatch"))
+        errors.append(tr("preflight.smu_identity_mismatch", manufacturer=smu_metadata.get("manufacturer", ""),
+                         model=smu_metadata.get("model", "")))
     if not smu_output_confirmed_off:
         errors.append(tr("preflight.smu_off_unconfirmed"))
 
@@ -100,12 +101,12 @@ def collect_preflight_errors(
         mapping = dict(relay_settings.smu_output_channels)
         expected = {f"Ch{index}" for index in range(1, 5)}
         if set(mapping) != expected or len(set(mapping.values())) != 4:
-            errors.append(tr("preflight.relay_mapping_invalid"))
+            errors.append(tr("preflight.relay_mapping_invalid", mapping=mapping))
         white = relay_settings.group("white_light")
         if white is None or not white.enabled:
             errors.append(tr("preflight.white_light_missing"))
         elif set(mapping.values()) & set(white.members):
-            errors.append(tr("preflight.relay_mapping_overlap"))
+            errors.append(tr("preflight.relay_mapping_overlap", channels=sorted(set(mapping.values()) & set(white.members))))
     except Exception as exc:
         errors.append(tr("preflight.relay_mapping_unverified", detail=exc))
 
@@ -135,7 +136,9 @@ def collect_preflight_errors(
                 except ValueError:
                     errors.append(tr("recipe.validation.auto_stops"))
             if any(not low <= value * 1000.0 <= high for value in axes.exposures_ms):
-                errors.append(tr("preflight.camera_exposure_out_of_range", low=f"{low:g}", high=f"{high:g}"))
+                errors.append(tr("preflight.camera_exposure_out_of_range", low=f"{low:g}", high=f"{high:g}",
+                                 actual=", ".join(f"{value * 1000:g}" for value in axes.exposures_ms
+                                                  if not low <= value * 1000 <= high)))
         if not gain_range:
             errors.append(tr("preflight.camera_gain_capability_missing"))
         else:
@@ -144,7 +147,9 @@ def collect_preflight_errors(
                 from .camera_exposure import SDK_AUTO_EXPOSURE_MAX_GAIN_PERCENT
                 high = min(high, SDK_AUTO_EXPOSURE_MAX_GAIN_PERCENT)
             if any(not low <= value <= high for value in axes.gains_percent):
-                errors.append(tr("preflight.camera_gain_out_of_range", low=low, high=high))
+                errors.append(tr("preflight.camera_gain_out_of_range", low=low, high=high,
+                                 actual=", ".join(str(value) for value in axes.gains_percent
+                                                  if not low <= value <= high)))
         for key in ("ResolutionId", "Resolution", "PixelFormat", "BitDepth", "ContainerDtype"):
             if current_camera.get(key) != camera_snapshot.get(key):
                 errors.append(tr("preflight.camera_snapshot_mismatch", key=key, snapshot=repr(camera_snapshot.get(key)), current=repr(current_camera.get(key))))
@@ -164,8 +169,12 @@ def collect_preflight_errors(
         )
         available = shutil.disk_usage(root).free
         if available < required:
-            errors.append(tr("preflight.disk_space_insufficient", required=required, available=available))
+            errors.append(tr("preflight.disk_space_insufficient",
+                             path=str(root.resolve()), required=required, available=available,
+                             required_gib=f"{required / 1024**3:.2f}",
+                             available_gib=f"{available / 1024**3:.2f}",
+                             shortfall_gib=f"{(required - available) / 1024**3:.2f}"))
     except Exception as exc:
-        errors.append(tr("preflight.output_unwritable", detail=exc))
+        errors.append(tr("preflight.output_unwritable", path=str(root.resolve()), detail=exc))
     # Keep the dialog useful: report each unique blocker exactly once.
     return list(dict.fromkeys(errors))

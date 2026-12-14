@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
     QApplication,
@@ -71,6 +71,8 @@ class ErrorDialog(QDialog):
         top.addLayout(heading, 1)
 
         self.message_label = QLabel()
+        self.message_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.message_label.setObjectName("errorMessage")
         self.message_label.setWordWrap(True)
         self.message_label.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
@@ -174,13 +176,13 @@ class ErrorDialog(QDialog):
         self.code_label.setText(tr("errors.code_label", code=event.code))
         severity = tr(f"errors.severity.{event.severity.value}")
         self.severity_label.setText(tr("errors.severity_label", severity=severity))
-        self.message_label.setText(event.message)
+        self.message_label.setText(event.operator_summary)
         self.causes_heading.setText(tr("errors.possible_causes"))
         self.causes_label.setText(self._bullet_list(event.causes))
-        self.causes_heading.setVisible(bool(event.causes))
-        self.causes_label.setVisible(bool(event.causes))
+        self.causes_heading.setVisible(False)
+        self.causes_label.setVisible(False)
         self.solutions_heading.setText(tr("errors.recommended_actions"))
-        self.solutions_label.setText(self._bullet_list(event.solutions))
+        self.solutions_label.setText(self._bullet_list(event.operator_actions))
         self.copy_button.setText(tr("common.copy_diagnostics"))
         self.details_button.setText(
             tr("common.details_hide") if self.details_edit.isVisible() else tr("common.details_show")

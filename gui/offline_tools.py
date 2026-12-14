@@ -15,4 +15,5 @@ def open_offline_viewer(parent):
     root = Path(__file__).resolve().parents[1]
     started, _pid = QProcess.startDetached(sys.executable, ["-m", "standalone.hdr_viewer.main"], str(root))
     if not started:
-        QMessageBox.warning(parent, tr("offline.launch_title"), tr("offline.launch_failed"))
+        QMessageBox.warning(parent, tr("offline.launch_title"), tr("offline.launch_failed_detail",
+                            executable=sys.executable, directory=str(root)))

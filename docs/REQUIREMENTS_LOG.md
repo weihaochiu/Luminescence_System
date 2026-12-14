@@ -1,5 +1,16 @@
 # EL 量測設備控制程式需求紀錄
 
+## ERROR-EVENT-EVIDENCE-001 — 錯誤說明全面顯示事件證據（2026-12-14）
+
+- 使用者要求 MEAS-101 及其他相關說明不得只有泛用原因／要求閱讀 log，必須直接指出本次失敗位置與已知值。版本 1.12.2。
+- 檢查範圍：26 個 registry 代碼的共用 ErrorDialog、ErrorCenter 歷史與參考頁，以及 Recipe／設定、相機、SMU、Relay、光源、檔案、更新關閉與離線工具的錯誤回報入口。
+- 共用呈現層優先顯示 actual 清單與 exception，再列 operation、channel、instrument、resource、recipe、sample ID、command、expected、setpoint／compliance；極性低訊號保留專用雙語數值訊息，取樣異常顯示已有 raw_samples 和單位。已知關閉結果一併顯示。
+- MEAS-101 的磁碟需求／可用量／差額、相機超限值、SMU 廠商型號、Relay 對應及衝突通道直接呈現；缺少樣品 ID 列出全部受影響通道。
+- CFG／REC／FILE 的例外訊息不再藏在細節；Relay 操作附目標通道與 ON／OFF；更新關閉指出 SMU／Relay 失敗步驟，設定儲存與交接例外可見；離線啟動顯示執行檔、模組及工作目錄。
+- 獨立量測進度、光源狀態、log 匯出、更新下載與 Email ZIP 建立原已傳遞 reason／detail；維持其具體回覆。系統僅回傳 false 或缺少設備回覆時，明示未確認或 API 限制，不推斷線材、樣品損壞等物理根因。
+- 實際事件隱藏推測原因清單；參考頁標明「不是本次診斷」。歷史選取依 event_id 保留，避免同代碼不同事件混淆；所有事件主文使用純文字並套用現有敏感資料遮蔽。
+- 驗證涵蓋全部代碼主畫面、原始 log 磁碟數值的預檢→事件→視窗流程、缺少診斷、雙語切換、歷史事件及安全關閉回歸。無需也不執行實機通電驗證。
+
 ## ERROR-POLARITY-VALUES-001 — 極性失敗顯示本次數值（2026-12-14）
 
 - 使用者指出 MEAS-202 僅列通用原因，必須查原始 log 才能知道 Voc 過低。手動輸出前的低訊號失敗須直接顯示 Voc／Jsc 代表值、單位、失敗項目與當次有效門檻。

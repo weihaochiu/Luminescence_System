@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.12.2",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "錯誤視窗與事件歷史直接顯示本次未通過項目、設備回覆、失敗操作、路徑與預期值；通用可能原因改留在代碼參考頁，明確區別未確認的根因。",
+          "量測前磁碟不足列出目標路徑、需求／可用／差額 GiB；相機設定超限、SMU 身分與 Relay 對應衝突顯示實際值。",
+          "補齊 Relay 操作目標、更新關閉失敗步驟與離線工具啟動資訊；保留敏感資料遮蔽及原有安全停止流程。"
+        ],
+        "en-US": [
+          "Error dialogs and event history show failed checks, device responses, operations, paths and expected values directly. Generic possible causes remain in the code reference and are clearly distinguished from an event diagnosis.",
+          "Disk preflight reports the output path and required, available and missing GiB. Camera range violations, SMU identity mismatches and Relay mapping conflicts include actual values.",
+          "Relay targets, failed update shutdown steps and offline tool launch information are now visible, with credential redaction and safety shutdown behavior preserved."
+        ]
+      }
+    },
+    {
       "version": "1.12.1",
       "date": "2026-12-14",
       "changes": {

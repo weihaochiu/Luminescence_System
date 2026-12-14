@@ -47,6 +47,16 @@ class ErrorEvent:
         return tr(self.message_key or self.definition.message_key, **dict(self.message_args or {}))
 
     @property
+    def operator_summary(self) -> str:
+        from .error_presentation import event_summary
+        return event_summary(self)
+
+    @property
+    def operator_actions(self) -> tuple[str, ...]:
+        from .error_presentation import event_actions
+        return event_actions(self)
+
+    @property
     def causes(self) -> tuple[str, ...]:
         if self._has_measured_polarity_limit_failure:
             return ()
