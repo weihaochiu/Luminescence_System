@@ -102,6 +102,7 @@ class PolarityFileLoggingTests(unittest.TestCase):
             for key, structure, red, black, factor in choices:
                 with self.subTest(workflow=workflow, choice=key):
                     self.driver.voc_v = .0001
+                    self.driver.jsc_current_a = -.002 * factor
                     self.control.wiring_selector = lambda *args: key
                     before = len(self.records())
                     self.run_flow(workflow)
@@ -153,6 +154,7 @@ class PolarityFileLoggingTests(unittest.TestCase):
             ):
                 with self.subTest(workflow=workflow, group=key):
                     self.driver.voc_v = .0001
+                    self.driver.jsc_current_a = .002 if red == "N" else -.002
                     self.control.wiring_selector = lambda *args: WiringSelection(key)
                     self.run_flow(workflow)
                     record = self.records()[-1]
@@ -168,6 +170,7 @@ class PolarityFileLoggingTests(unittest.TestCase):
     def test_measurement_scope_reuse_is_written_to_file_per_channel(self):
         self.control.acquire_recipe()
         self.driver.voc_v = .0001
+        self.driver.jsc_current_a = .002
         session = PolarityWiringSession()
         self.control.wiring_selector = lambda *args: WiringSelection("red_n", "MEASUREMENT")
         for channel in ("CH1", "CH2"):

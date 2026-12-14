@@ -1475,5 +1475,6 @@
   "errors.observed.output_state_after_abort": "SMU output state after abort: {value}",
   "errors.observed.routing_final_state": "Routing state after abort: {value}",
   "errors.observed.white_light_final_state": "White-light state after abort: {value}",
-  "errors.observed.samples": "{measurement} raw samples ({unit}): {value}"
+  "errors.observed.samples": "{measurement} raw samples ({unit}): {value}",
+  "polarity.error.wiring_conflict": "Wiring conflicts with valid measured sign evidence (Voc={voc} V, Jsc={jsc} mA/cm²). Check wiring and measure again."
 }

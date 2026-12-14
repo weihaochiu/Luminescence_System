@@ -1533,6 +1533,10 @@ class SMUControlManager(QObject):
                        if item.key == selection.wiring), None)
         if choice is None:
             raise SMUInterlockError("Unknown polarity wiring selection")
+        if result.wiring_conflicts(choice.factor):
+            raise SMUInterlockError(tr("polarity.error.wiring_conflict",
+                                      voc=result.voc_v.representative,
+                                      jsc=result.jsc_ma_cm2.representative))
         verify_off()
         light_off()
         check_active()

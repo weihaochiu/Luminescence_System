@@ -342,14 +342,14 @@ class ELMatrixRunner(PLRunnerMixin):
             ))
 
     def run(self) -> dict[str, Any]:
-        self.run_directory.mkdir(parents=True, exist_ok=False)
-        save_el_matrix_snapshot(
-            self.run_directory / "measurement_snapshot.json", self.snapshot
-        )
         self._run_started = monotonic()
         result: dict[str, Any] | None = None
         failure = None
         try:
+            self.run_directory.mkdir(parents=True, exist_ok=False)
+            save_el_matrix_snapshot(
+                self.run_directory / "measurement_snapshot.json", self.snapshot
+            )
             if "polarity" in self.execution_plan.keys:
                 self._run_all_polarities()
             else:

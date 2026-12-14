@@ -923,8 +923,12 @@ class CameraController(QObject):
             roi = self._auto_exposure_roi_requested or (0, 0, self._width, self._height)
             if not self._apply_auto_exposure_roi(roi, reason="TRIGGER_CLEANUP_ROI"):
                 raise RuntimeError(f"Trigger cleanup ROI verification failed: {self._auto_exposure_roi_error}")
-        finally:
-            self._software_trigger_capture_active = False
+        except Exception:
+            # Keep ownership until video mode and ROI are both verified. A
+            # caller must be able to retry cleanup after a transient SDK error.
+            LOG.exception("Trigger capture cleanup failed; retry required")
+            raise
+        self._software_trigger_capture_active = False
 
     def switch_to_manual_exposure(self) -> bool:
         """Disable AE and preserve the camera's last actual exposure and gain."""
@@ -2368,7 +2372,8 @@ class CameraController(QObject):
         elif event_code == nncam.NNCAM_EVENT_DISCONNECTED:
             self.close_camera()
             self.error_occurred.emit(tr("camera.error_connection_lost"))
-        elif event_code in (nncam.NNCAM_EVENT_ERROR, nncam.NNCAM_EVENT_NOFRAMETIMEOUT):
+        elif event_code in (nncam.NNCAM_EVENT_ERROR, nncam.NNCAM_EVENT_NOFRAMETIMEOUT,
+                            nncam.NNCAM_EVENT_TRIGGERFAIL, nncam.NNCAM_EVENT_NOPACKETTIMEOUT):
             self.error_occurred.emit(tr("camera.error_sdk_event", code=f"0x{event_code:04X}"))
 
     def _update_alignment_verification(self, scientific: np.ndarray) -> None:

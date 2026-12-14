@@ -1,5 +1,13 @@
 # EL 量測設備控制程式架構
 
+## 異常路徑與安全閘門（1.14.2）
+
+EmergencyManager 的執行中旗標獨立於 abort latch 與 generation，直到所有關閉動作及 completed signal 完成才釋放；期間 begin_operator_operation 拒絕建立新 token，重入 trigger 回傳 pending report。一般完成後仍由操作者明確開始下一次操作。
+
+PolarityMeasurementResult.wiring_conflicts 交叉驗證達門檻的 Voc／Jsc 符號。GUI 停用矛盾組別，SMU 控制器對新選擇與沿用都再次核對，避免 UI 或舊選擇繞過檢查。
+
+CameraCaptureBridge 在 deadline fallback 後先傳播 pending error；SDK TRIGGERFAIL／NOPACKETTIMEOUT 送入既有錯誤路徑。影格 metadata 例外立即完成 pending 並保留原例外。trigger capture active 直到 video mode 與 ROI 清理成功才清除。Runner 將目錄與 snapshot 初始化納入 safe_shutdown 的 finally 範圍。
+
 ## 事件證據優先的錯誤呈現（1.12.2）
 
 `core/error_presentation.py` 將已清理的 `ErrorContext` 組成 `ErrorEvent.operator_summary` 與精簡行動說明，供 ErrorDialog 及 ErrorCenter 歷史共用。message_key 專用數值訊息優先；actual／exception 為觀測值，不用字串猜測硬體根因。operation 以雙語標籤配原始識別碼，未知識別碼保留原文。actual 清單於 ErrorContext 建構時逐項展開，最多 12,000 字元，超限明示截斷；其他欄位與密碼遮蔽沿用原有規則。

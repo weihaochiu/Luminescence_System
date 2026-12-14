@@ -74,6 +74,16 @@ class PolarityMeasurementResult:
             "polarity.error.low_signal_"
         )
 
+    def wiring_conflicts(self, factor: int) -> bool:
+        """Weak samples cannot override independently valid sign evidence."""
+        settings = self.settings_snapshot["settings"]
+        voc, jsc = self.voc_v.representative, self.jsc_ma_cm2.representative
+        return (
+            abs(voc) >= settings["voc_minimum_valid_v"] and voc * factor <= 0
+        ) or (
+            abs(jsc) >= settings["jsc_minimum_valid_ma_cm2"] and jsc * factor >= 0
+        )
+
     def failure_translation(self) -> tuple[str, dict[str, object]]:
         """Describe failed limits using the settings captured for this measurement."""
         settings = self.settings_snapshot["settings"]

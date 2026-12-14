@@ -21,7 +21,7 @@ from tests import test_smu_manual_sequence as sequence
 def low_result():
     settings = sequence.ManualSMUSequenceTests.sampling_settings()
     return PolarityMeasurementResult(
-        "INVALID", None, SampleStatistics((-1.0,), -1.0, 0, 0, 0, "median"),
+        "INVALID", None, SampleStatistics((-0.000001,), -0.000001, 0, 0, 0, "median"),
         SampleStatistics((0.0001,), 0.0001, 0, 0, 0, "median"),
         settings.snapshot(), "Voc below minimum",
     )
@@ -33,6 +33,7 @@ class WiringControlTests(unittest.TestCase):
         self.h.setUp()
         self.control, self.driver = self.h.control, self.h.driver
         self.driver.voc_v = 0.0001
+        self.driver.jsc_current_a = -0.0000001
 
     def tearDown(self):
         self.h.tearDown()
@@ -98,6 +99,7 @@ class WiringControlTests(unittest.TestCase):
         self.recipe("CH1", session)
         self.control.wiring_selector = lambda *args: self.fail("Unexpected prompt")
         self.driver.voc_v = .8
+        self.driver.jsc_current_a = -.002
         result = self.recipe("CH2", session)
         self.assertEqual("AUTOMATIC", result["polarity_source"])
         self.assertEqual(1, result["polarity_factor"])
@@ -212,6 +214,7 @@ class WiringControlTests(unittest.TestCase):
 
     def test_auto_success_never_prompts(self):
         self.driver.voc_v = 0.8
+        self.driver.jsc_current_a = -.002
         self.control.wiring_selector = lambda *args: self.fail("Unexpected prompt")
         self.assertTrue(self.manual())
         self.h.wait_until(lambda: not self.control.is_busy)

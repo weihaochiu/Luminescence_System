@@ -238,6 +238,8 @@ class CameraCaptureBridge(QObject):
                         if monotonic() >= fallback_deadline:
                             raise TimeoutError("Recipe AE fallback verification timed out")
                     check_cancel()
+                    if pending.error:
+                        raise RuntimeError(pending.error) from pending.exception
                     if response.get("error"):
                         raise RuntimeError(response["error"]) from response.get("exception")
                     if pending.result is None:
@@ -516,11 +518,17 @@ class CameraCaptureBridge(QObject):
         frame_metadata_reader = getattr(
             self.controller, "frame_capture_metadata", None
         )
-        frame_metadata = (
-            dict(frame_metadata_reader(sequence))
-            if callable(frame_metadata_reader)
-            else {}
-        )
+        try:
+            frame_metadata = (
+                dict(frame_metadata_reader(sequence))
+                if callable(frame_metadata_reader)
+                else {}
+            )
+        except Exception as exc:
+            pending.exception = exc
+            pending.error = str(exc)
+            pending.event.set()
+            return
         verification = {}
         if pending.require_frame_exposure_match:
             frame_exposure = frame_metadata.get("FrameExposureUs")
@@ -597,6 +605,16 @@ class CameraCaptureBridge(QObject):
             temperature = self.controller.read_temperature_c()
         except Exception:
             pass
+        try:
+            self._complete_frame(pending, image, sequence, scientific_image,
+                                 temperature, frame_metadata, verification)
+        except Exception as exc:
+            pending.exception = exc
+            pending.error = str(exc)
+            pending.event.set()
+
+    def _complete_frame(self, pending, image, sequence, scientific_image,
+                        temperature, frame_metadata, verification) -> None:
         capture_metadata = getattr(self.controller, "capture_metadata", None)
         controller_metadata = (
             dict(capture_metadata()) if callable(capture_metadata) else {}

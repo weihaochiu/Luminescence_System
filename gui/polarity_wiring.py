@@ -121,6 +121,13 @@ class PolarityWiringDialog(QDialog):
             card = QGroupBox()
             card_layout = QVBoxLayout(card)
             radio = QRadioButton(tr(f"polarity.wiring.group_{group.key}"))
+            if request.result.wiring_conflicts(group.factor):
+                radio.setEnabled(False)
+                warning = QLabel(tr("polarity.error.wiring_conflict",
+                                    voc=request.result.voc_v.representative,
+                                    jsc=request.result.jsc_ma_cm2.representative))
+                warning.setWordWrap(True)
+                card_layout.addWidget(warning)
             self.choices.addButton(radio, index)
             card_layout.addWidget(radio)
             for diagram_index in group.diagram_indices:

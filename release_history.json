@@ -2,6 +2,24 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.14.2",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "低訊號接線選擇與跨通道沿用皆核對有效 Voc／Jsc 方向；矛盾接線不能啟動正式輸出。",
+          "Emergency 關閉尚在執行時禁止新操作，重複按下不會重入關閉流程。",
+          "相機 AE 逾時保留同時發生的硬體錯誤，處理觸發失敗與封包逾時；trigger 清理失敗可重試。",
+          "影格 metadata 失敗立即回報；量測目錄或 snapshot 初始化失敗仍執行安全關閉。"
+        ],
+        "en-US": [
+          "Low-signal wiring selections and per-measurement reuse are checked against valid Voc/Jsc signs; conflicting wiring cannot start formal output.",
+          "New operations are blocked while Emergency shutdown is running; repeated clicks cannot reenter the shutdown sequence.",
+          "AE timeout preserves concurrent hardware errors and handles trigger/packet failures. Failed trigger cleanup remains retryable.",
+          "Frame metadata failures complete the capture with an error immediately. Run directory or snapshot initialization failures still execute safe shutdown."
+        ]
+      }
+    },
+    {
       "version": "1.14.1",
       "date": "2026-12-14",
       "changes": {

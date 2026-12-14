@@ -11,7 +11,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Signal
 
 from .relay_controller import RelayService
-from .smu_control import SMUControlManager
+from .smu_control import SMUControlManager, SMUInterlockError
 
 
 LOG = logging.getLogger(__name__)
@@ -47,6 +47,7 @@ class EmergencyManager(QObject):
         self._active = Event()
         self._lock = RLock()
         self._generation = 0
+        self._in_progress = False
         self._abort_actions: dict[str, Callable[[], None]] = {}
 
     @property
@@ -66,6 +67,8 @@ class EmergencyManager(QObject):
         """Create a fresh token only when the operator explicitly starts again."""
 
         with self._lock:
+            if self._in_progress:
+                raise SMUInterlockError("Emergency shutdown is still in progress")
             self._generation += 1
             generation = self._generation
             self._active.clear()
@@ -77,6 +80,23 @@ class EmergencyManager(QObject):
             return generation == self._generation and not self._active.is_set()
 
     def trigger(self, active_workflow: str = "idle") -> EmergencyReport:
+        with self._lock:
+            if self._in_progress:
+                # Reentrant GUI events must not restart shutdown or reset its
+                # generation while a hardware verification loop is running.
+                return EmergencyReport(
+                    datetime.now().astimezone().isoformat(timespec="milliseconds"),
+                    active_workflow, self._generation, "PENDING", "PENDING", {},
+                    ("Emergency shutdown is still in progress",),
+                )
+            self._in_progress = True
+        try:
+            return self._trigger_once(active_workflow)
+        finally:
+            with self._lock:
+                self._in_progress = False
+
+    def _trigger_once(self, active_workflow: str) -> EmergencyReport:
         timestamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
         with self._lock:
             self._generation += 1

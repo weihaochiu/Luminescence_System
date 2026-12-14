@@ -1475,5 +1475,6 @@
   "errors.observed.output_state_after_abort": "中止後 SMU 輸出狀態：{value}",
   "errors.observed.routing_final_state": "中止後路由狀態：{value}",
   "errors.observed.white_light_final_state": "中止後白光狀態：{value}",
-  "errors.observed.samples": "{measurement} 本次原始取樣（{unit}）：{value}"
+  "errors.observed.samples": "{measurement} 本次原始取樣（{unit}）：{value}",
+  "polarity.error.wiring_conflict": "接線方向與已達有效門檻的量測證據矛盾（Voc={voc} V、Jsc={jsc} mA/cm²）。請確認接線並重新量測。"
 }
