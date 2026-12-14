@@ -13,7 +13,7 @@ from core.i18n import i18n, Language
 from gui.measurement_worker import MeasurementCancelled
 from gui.polarity_measurement import PolarityMeasurementError, PolarityMeasurementResult, PolarityWiringSession, SampleStatistics, WiringSelection
 from gui.el_matrix_hardware import ELMatrixHardwareAdapter
-from gui.polarity_wiring import WIRING_CHOICES, PolarityWiringBridge, PolarityWiringDialog, WiringDiagram, WiringRequest
+from gui.polarity_wiring import WIRING_CHOICES, WIRING_GROUPS, PolarityWiringBridge, PolarityWiringDialog, WiringDiagram, WiringRequest
 from gui.smu_control import SMUOwnership
 from tests import test_smu_manual_sequence as sequence
 
@@ -73,7 +73,7 @@ class WiringControlTests(unittest.TestCase):
 
     def test_all_scope_reuses_each_wiring_with_current_channel_samples(self):
         self.control.acquire_recipe()
-        for choice in WIRING_CHOICES:
+        for choice in (*WIRING_CHOICES, *WIRING_GROUPS):
             with self.subTest(choice=choice.key):
                 session, calls = PolarityWiringSession(), []
                 self.control.wiring_selector = lambda *args: calls.append(1) or WiringSelection(choice.key, "MEASUREMENT")
@@ -110,7 +110,7 @@ class WiringControlTests(unittest.TestCase):
         self.control.acquire_recipe()
         roi = ELMatrixHardwareAdapter(self.control, None, None, self.h.sampling_settings())
         calls = []
-        self.control.wiring_selector = lambda *args: calls.append(1) or WiringSelection("pin_red_n", "MEASUREMENT")
+        self.control.wiring_selector = lambda *args: calls.append(1) or WiringSelection("red_n", "MEASUREMENT")
         first = self.recipe("CH1", roi.wiring_session)
         run = ELMatrixHardwareAdapter(self.control, None, None, self.h.sampling_settings())
         run.wiring_session = PolarityWiringSession.from_prepared_results([first])
@@ -157,7 +157,7 @@ class WiringControlTests(unittest.TestCase):
 
     def test_manual_all_wirings_both_source_modes_and_audit(self):
         for mode in ("CC", "CV"):
-            for choice in WIRING_CHOICES:
+            for choice in (*WIRING_CHOICES, *WIRING_GROUPS):
                 with self.subTest(mode=mode, choice=choice.key):
                     def select(result, channel, check):
                         check()
@@ -182,7 +182,7 @@ class WiringControlTests(unittest.TestCase):
                     self.h.wait_for_abort()
 
     def test_recipe_all_wirings_both_source_modes_and_audit(self):
-        for choice in WIRING_CHOICES:
+        for choice in (*WIRING_CHOICES, *WIRING_GROUPS):
             for mode in ("CC", "CV"):
                 with self.subTest(choice=choice.key, mode=mode):
                     self.control.acquire_recipe()
@@ -348,8 +348,13 @@ class WiringDialogTests(unittest.TestCase):
         self.assertIsNone(dialog.selected_wiring)
         self.assertEqual(0, dialog.scopes.checkedId())
         self.assertFalse(dialog.buttons.button(QDialogButtonBox.StandardButton.Ok).isEnabled())
-        for index, expected in enumerate(("nip_red_n", "nip_red_p", "pin_red_n", "pin_red_p")):
-            self.assertEqual((-1, 1, -1, 1)[index], WIRING_CHOICES[index].factor)
+        self.assertEqual(2, len(dialog.choices.buttons()))
+        self.assertCountEqual(WIRING_CHOICES, [diagram.choice for diagram in dialog.findChildren(WiringDiagram)])
+        for index, expected in enumerate(("red_n", "red_p")):
+            group = WIRING_GROUPS[index]
+            self.assertEqual((-1, 1)[index], group.factor)
+            self.assertEqual(((0, 2), (1, 3))[index], group.diagram_indices)
+            self.assertTrue(all(WIRING_CHOICES[i].factor == group.factor for i in group.diagram_indices))
             dialog.choices.button(index).click()
             self.assertEqual(expected, dialog.selected_wiring)
             self.assertEqual(WiringSelection(expected), dialog.selected_selection)
@@ -386,11 +391,11 @@ class WiringDialogTests(unittest.TestCase):
         thread.start()
         self.pump(lambda: bool(bridge.dialogs))
         dialog = next(iter(bridge.dialogs))
-        dialog.choices.button(2).click()
+        dialog.choices.button(0).click()
         dialog.scopes.button(1).click()
         dialog.accept()
         thread.join(2)
-        self.assertEqual([WiringSelection("pin_red_n", "MEASUREMENT")], answers)
+        self.assertEqual([WiringSelection("red_n", "MEASUREMENT")], answers)
         parent.close()
 
     def test_bridge_cancellation_closes_dialog_and_rejects_late_answer(self):

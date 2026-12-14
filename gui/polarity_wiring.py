@@ -8,7 +8,7 @@ from typing import Callable
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QDialog, QDialogButtonBox, QGridLayout, QLabel,
+    QApplication, QButtonGroup, QDialog, QDialogButtonBox, QGridLayout, QGroupBox, QLabel,
     QRadioButton, QVBoxLayout, QWidget,
 )
 
@@ -34,6 +34,27 @@ WIRING_CHOICES = (
     WiringChoice("pin_red_n", "P-I-N", "N", -1),
     WiringChoice("pin_red_p", "P-I-N", "P", 1),
 )
+
+
+@dataclass(frozen=True)
+class WiringGroup:
+    key: str
+    diagram_indices: tuple[int, int]
+
+    @property
+    def red_layer(self) -> str:
+        return WIRING_CHOICES[self.diagram_indices[0]].red_layer
+
+    @property
+    def black_layer(self) -> str:
+        return WIRING_CHOICES[self.diagram_indices[0]].black_layer
+
+    @property
+    def factor(self) -> int:
+        return WIRING_CHOICES[self.diagram_indices[0]].factor
+
+
+WIRING_GROUPS = (WiringGroup("red_n", (0, 2)), WiringGroup("red_p", (1, 3)))
 
 
 @dataclass
@@ -96,15 +117,18 @@ class PolarityWiringDialog(QDialog):
         grid = QGridLayout()
         self.choices = QButtonGroup(self)
         self.choices.setExclusive(True)
-        for index, choice in enumerate(WIRING_CHOICES):
-            card = QWidget()
+        for index, group in enumerate(WIRING_GROUPS):
+            card = QGroupBox()
             card_layout = QVBoxLayout(card)
-            radio = QRadioButton(f"{index + 1}. {choice.structure} — " + tr(
-                "polarity.wiring.connections", red=choice.red_layer, black=choice.black_layer))
+            radio = QRadioButton(tr(f"polarity.wiring.group_{group.key}"))
             self.choices.addButton(radio, index)
             card_layout.addWidget(radio)
-            card_layout.addWidget(WiringDiagram(choice))
-            grid.addWidget(card, index // 2, index % 2)
+            for diagram_index in group.diagram_indices:
+                choice = WIRING_CHOICES[diagram_index]
+                card_layout.addWidget(QLabel(tr("polarity.wiring.diagram_label",
+                                               number=diagram_index + 1, structure=choice.structure)))
+                card_layout.addWidget(WiringDiagram(choice))
+            grid.addWidget(card, 0, index)
         layout.addLayout(grid)
         self.scopes = QButtonGroup(self)
         for index, key in enumerate(("channel", "measurement")):
@@ -131,7 +155,7 @@ class PolarityWiringDialog(QDialog):
     @property
     def selected_wiring(self) -> str | None:
         index = self.choices.checkedId()
-        return WIRING_CHOICES[index].key if index >= 0 else None
+        return WIRING_GROUPS[index].key if index >= 0 else None
 
     @property
     def selected_selection(self) -> WiringSelection | None:

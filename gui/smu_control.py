@@ -1523,12 +1523,14 @@ class SMUControlManager(QObject):
                 from .measurement_worker import MeasurementCancelled
                 raise MeasurementCancelled()
             raise _SMUEmergencyAbort("Polarity wiring selection cancelled")
-        from .polarity_wiring import WIRING_CHOICES
+        from .polarity_wiring import WIRING_CHOICES, WIRING_GROUPS, WiringGroup
         if isinstance(selection, str):
             selection = WiringSelection(selection)
         if not isinstance(selection, WiringSelection) or selection.scope not in ("CHANNEL", "MEASUREMENT"):
             raise SMUInterlockError("Unknown polarity wiring scope")
-        choice = next((item for item in WIRING_CHOICES if item.key == selection.wiring), None)
+        # Keep old individual-diagram keys readable in existing snapshots.
+        choice = next((item for item in (*WIRING_GROUPS, *WIRING_CHOICES)
+                       if item.key == selection.wiring), None)
         if choice is None:
             raise SMUInterlockError("Unknown polarity wiring selection")
         verify_off()
@@ -1549,17 +1551,24 @@ class SMUControlManager(QObject):
             session.origin_channel = origin_channel
             session.confirmed_at = confirmed_at
         LOG.info("POLARITY_MANUAL_WIRING channel=%s result=%s", channel, resolved.to_dict())
-        self._log_polarity_decision(resolved, channel, owner, wiring={
-            "structure": choice.structure,
+        wiring = {
+            "structure": None if isinstance(choice, WiringGroup) else choice.structure,
             "red_contact": choice.red_layer,
             "black_contact": choice.black_layer,
-        })
+        }
+        if isinstance(choice, WiringGroup):
+            wiring.update({
+                "group": choice.key,
+                "diagrams": [index + 1 for index in choice.diagram_indices],
+                "structures": [WIRING_CHOICES[index].structure for index in choice.diagram_indices],
+            })
+        self._log_polarity_decision(resolved, channel, owner, wiring=wiring)
         return resolved
 
     @staticmethod
     def _log_polarity_decision(
         result: PolarityMeasurementResult, channel: str, owner: SMUOwnership,
-        *, wiring: dict[str, str] | None = None,
+        *, wiring: dict[str, Any] | None = None,
     ) -> None:
         """One searchable file-log format for every automatic/manual decision.
 

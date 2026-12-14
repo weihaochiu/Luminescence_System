@@ -2,6 +2,20 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.14.1",
+      "date": "2026-12-14",
+      "changes": {
+        "zh-TW": [
+          "極性接線視窗將相同極性的圖 1、3 合為一個選項，圖 2、4 合為另一個選項，保留原本四張圖及本通道／本次量測所有通道的適用範圍。",
+          "Log 記錄所選極性組別、兩張圖號與紅黑線接點，不將群組選擇誤記為已選定 N-I-P 或 P-I-N 結構。電流與電壓方向維持原對應。"
+        ],
+        "en-US": [
+          "The wiring dialog now offers two polarity choices: diagrams 1/3 and diagrams 2/4. All four original diagrams and both channel/measurement scope options remain available.",
+          "Logs record the selected polarity group, both diagram numbers and red/black contacts without claiming a specific N-I-P or P-I-N structure. Voltage and current direction mappings are unchanged."
+        ]
+      }
+    },
+    {
       "version": "1.14.0",
       "date": "2026-12-14",
       "changes": {

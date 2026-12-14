@@ -687,3 +687,11 @@
 - 實作：預設本通道；所有通道選擇限本次 run 的低訊號備援，各通道仍先自動判斷，已判定或其他品質／硬體錯誤不得被覆寫或略過。EL ROI 與正式量測透過當次快照延續；新 run 或新 Manual 啟動使用全新 session。
 - 紀錄：manual_wiring_scope（CHANNEL／MEASUREMENT）、manual_wiring_origin_channel、manual_wiring_reused 及原始 manual_confirmed_at 寫入結果與 POLARITY_DECISION Log；沿用時保留目標通道自己的實測值。
 - 驗收：單通道逐次詢問、四種接法跨通道沿用且 CV／CC 方向正確、自動成功優先、異常仍停止、取消不保存、新量測不沿用、ROI 延續與實際檔案 Log 可追溯；GUI 範圍預設與 bridge 傳遞測試。
+
+
+### SMU-WIRING-GROUP-001－四圖兩種極性選項（V1.14.1，2026-12-14）
+
+- 使用者需求：圖 1、3 極性相同；圖 2、4 極性相同，因此只提供兩個選項，四張圖片不變。
+- 實作：四圖依原編號與位置分為左右兩欄，分別選 red_n（圖 1／3、factor −1）或 red_p（圖 2／4、factor +1），無預選。既有適用範圍及同次量測沿用行為不變。
+- 紀錄：manual_wiring 保存組別 key，POLARITY_DECISION.wiring 保存 group、diagrams、structures 與紅黑線接點；structure 為 null，避免虛構已知層序。舊單圖 key 保留相容。
+- 驗收：GUI 僅兩個接線選項且四圖完整保留，中英文無裁切；Manual／Recipe 的 CV／CC 方向及範圍沿用正確；Log 記錄群組且不宣稱特定結構。

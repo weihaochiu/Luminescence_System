@@ -145,11 +145,31 @@ class PolarityFileLoggingTests(unittest.TestCase):
             self.assertFalse(self.driver.output)
             self.control.safe_shutdown()
 
+    def test_group_selection_logs_both_diagrams_without_claiming_a_structure(self):
+        for workflow in ("MANUAL", "RECIPE"):
+            for key, diagrams, red, black, direction in (
+                ("red_n", [1, 3], "N", "P", "NEGATIVE"),
+                ("red_p", [2, 4], "P", "N", "POSITIVE"),
+            ):
+                with self.subTest(workflow=workflow, group=key):
+                    self.driver.voc_v = .0001
+                    self.control.wiring_selector = lambda *args: WiringSelection(key)
+                    self.run_flow(workflow)
+                    record = self.records()[-1]
+                    self.assertEqual(key, record["manual_wiring"])
+                    self.assertEqual("CHANNEL", record["manual_wiring_scope"])
+                    self.assertEqual({"group": key, "structure": None, "structures": ["N-I-P", "P-I-N"],
+                                      "diagrams": diagrams, "red_contact": red, "black_contact": black},
+                                     record["wiring"])
+                    self.assertEqual(direction, record["forward_voltage_direction"])
+                    self.assertEqual(direction, record["forward_current_direction"])
+                    self.assertTrue(self.control.safe_shutdown())
+
     def test_measurement_scope_reuse_is_written_to_file_per_channel(self):
         self.control.acquire_recipe()
         self.driver.voc_v = .0001
         session = PolarityWiringSession()
-        self.control.wiring_selector = lambda *args: WiringSelection("pin_red_n", "MEASUREMENT")
+        self.control.wiring_selector = lambda *args: WiringSelection("red_n", "MEASUREMENT")
         for channel in ("CH1", "CH2"):
             self.control.recipe_polarity_measurement(
                 self.h.sampling_settings(), 2, channel=channel, wiring_session=session,

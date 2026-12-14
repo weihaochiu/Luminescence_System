@@ -374,3 +374,10 @@ V1.5.1 修正 Manual 實體座標、矛盾 readback 復歸、verified shutdown�
 各通道仍執行自動量測，只有 needs_wiring_selection 時才沿用 session；確認與沿用都通過取消、owner、OUTPUT OFF 與白光關閉檢查。每次產生的新結果保留本通道樣本，附上 manual_wiring_scope／manual_wiring_origin_channel／manual_wiring_reused，統一寫入 Log。自動成功保持原方向，其他品質與硬體失敗仍中止。
 
 ROI adapter 在定位期間共享 session。正式量測建立全新 adapter，再從同次不可變 snapshot 的 ROISelection.polarity 內已完成之 MEASUREMENT 結果還原 session，使未準備通道亦可沿用。下一次量測重建 adapter 與快照，舊 session 不再被使用；取消或失敗不啟動正式量測。
+
+
+### 相同極性的接線圖分組（V1.14.1）
+
+`WIRING_CHOICES` 及 WiringDiagram 繪圖維持原本四圖資料。`WIRING_GROUPS` 依 diagram_indices 將 (0, 2) 與 (1, 3) 分組，接點與 factor 由原圖資料取得；GUI 每組只提供一個 radio，選取回傳 red_n 或 red_p，scope 獨立保留。控制層接受群組 key 並相容舊版單圖 key，沿用原方向、安全驗證與 session 生命週期。
+
+群組選擇無法區分 N-I-P 與 P-I-N，因此 Log 的 wiring.structure 明確為 null，另寫 group、diagrams 與 structures 列表；舊單圖 key 維持既有 structure 紀錄。結果與同次 ROI 快照使用 group key，後續通道沿用仍逐通道保留實測資料。
