@@ -1,5 +1,13 @@
 # EL／PL 量測設備控制程式需求紀錄
 
+## UPDATE-002 修正 — 獨立更新通知視窗（1.15.1，2026-12-15）
+
+- 依使用者回饋，移除主畫面常駐橫幅，改為獨立非模態 QDialog；不佔中央 layout，不阻擋主畫面操作，不自動取得焦點。
+- 視窗內保留版本、修改說明、前往更新及稍後提醒。X／Esc／稍後提醒統一延後 24 小時並持久化，避免 timer 立即重新顯示；前往更新先收起並延後通知，再沿用手動流程。
+- 量測／後處理、Emergency、未知狀態與既有 busy gate 保持；忙碌時隱藏，空閒後再提示。背景檢查、逾時、節流與硬體安全流程不變。
+- 驗收增加非模態獨立視窗／主畫面 layout 不變、X／Esc 不重複跳出、顯示中轉忙碌與恢復測試，並同步雙語 README／release_history 與 manifest。
+- 驗證：相關 74／74 通過；完整 `python -m unittest discover -s tests -v` 1,229 項，1,228 通過、1 因 Windows symlink 權限略過，393.420 秒、exit 0。已檢視中英獨立視窗與無橫幅的主畫面，發佈檢查通過。
+
 ## UPDATE-002 — 啟動時背景版本檢查（1.15.0，2026-12-15）
 
 - 採用既有固定 GitHub repository/main → SHA → 雙語 release_history 來源，與版號／manifest 發佈一致；不增加 Releases／tags 維護依賴，commit 未升版不提醒。

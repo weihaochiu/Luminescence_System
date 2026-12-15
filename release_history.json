@@ -2,6 +2,20 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.15.1",
+      "date": "2026-12-15",
+      "changes": {
+        "zh-TW": [
+          "新版通知改為獨立非模態小視窗，不再佔用主畫面；可在通知視窗查看修改內容及前往既有更新流程。",
+          "按 X、Esc 或稍後提醒均延後 24 小時，避免通知反覆跳出；量測、Emergency 與其他忙碌狀態仍延後提示，不改變硬體互斥及安全流程。"
+        ],
+        "en-US": [
+          "Update notifications now open in a separate nonmodal window without occupying the main layout, with release notes and access to the existing update flow.",
+          "Closing with X or Escape, or choosing Remind later, postpones reminders for 24 hours to prevent repeated popups. Measurement, Emergency and other busy states still defer notifications; hardware interlocks and safety workflows are unchanged."
+        ]
+      }
+    },
+    {
       "version": "1.15.0",
       "date": "2026-12-15",
       "changes": {

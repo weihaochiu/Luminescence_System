@@ -13,7 +13,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from PySide6.QtCore import QSettings, QTimer
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMainWindow, QVBoxLayout, QWidget
 
 from core.i18n import Language, configure_i18n, set_language
@@ -68,14 +69,14 @@ class AutoUpdateTests(unittest.TestCase):
         self.assertLess(version_tuple("1.14.6"), version_tuple("1.14.10"))
         self.assertLess(version_tuple("1.14.10"), version_tuple("1.15.0"))
         self.deliver(offer())
-        self.assertFalse(self.controller.banner.isHidden())
+        self.assertFalse(self.controller.notification.isHidden())
         self.assertIn(__version__, self.controller.label.text())
         self.assertIn("99.0.0", self.controller.label.text())
 
     def test_latest_and_older_have_no_notification(self):
         for version in (__version__, "1.0.0"):
             self.deliver(offer(version))
-            self.assertTrue(self.controller.banner.isHidden())
+            self.assertTrue(self.controller.notification.isHidden())
 
     def test_failures_log_only_and_do_not_open_update(self):
         for error in (TimeoutError("timeout"), OSError("offline")):
@@ -84,20 +85,20 @@ class AutoUpdateTests(unittest.TestCase):
                 _check_in_background(results)
             self.assertIsNone(results.get_nowait())
         self.deliver(None)
-        self.assertTrue(self.controller.banner.isHidden())
+        self.assertTrue(self.controller.notification.isHidden())
         self.window.check_software_updates.assert_not_called()
 
     def test_measurement_and_postprocessing_defer_until_idle(self):
         self.window._measurement_thread = object()
         self.deliver(offer())
-        self.assertTrue(self.controller.banner.isHidden())
+        self.assertTrue(self.controller.notification.isHidden())
         self.window._measurement_thread = None
         self.window._measurement_worker = object()
         self.controller.poll()
-        self.assertTrue(self.controller.banner.isHidden())
+        self.assertTrue(self.controller.notification.isHidden())
         self.window._measurement_worker = None
         self.controller.poll()
-        self.assertFalse(self.controller.banner.isHidden())
+        self.assertFalse(self.controller.notification.isHidden())
 
     def test_all_busy_states_block_presentation_and_handoff(self):
         states = [(self.window, "_measurement_starting", True),
@@ -117,7 +118,7 @@ class AutoUpdateTests(unittest.TestCase):
                 setattr(owner, key, value)
                 self.controller.poll()
                 self.controller.open_update()
-                self.assertTrue(self.controller.banner.isHidden())
+                self.assertTrue(self.controller.notification.isHidden())
                 setattr(owner, key, old)
         self.window.check_software_updates.assert_not_called()
 
@@ -125,11 +126,11 @@ class AutoUpdateTests(unittest.TestCase):
         self.deliver(offer())
         self.window.setEnabled(False)
         self.controller.poll()
-        self.assertTrue(self.controller.banner.isHidden())
+        self.assertTrue(self.controller.notification.isHidden())
         self.window.setEnabled(True)
         del self.window.smu_manager.control.ownership
         self.controller.poll()
-        self.assertTrue(self.controller.banner.isHidden())
+        self.assertTrue(self.controller.notification.isHidden())
 
     def test_disabled_never_starts_network_thread(self):
         self.controller.settings.setValue("enabled", False)
@@ -137,7 +138,7 @@ class AutoUpdateTests(unittest.TestCase):
             self.controller.start()
         thread.assert_not_called()
         self.deliver(offer())
-        self.assertTrue(self.controller.banner.isHidden())
+        self.assertTrue(self.controller.notification.isHidden())
 
     def test_attempt_time_persisted_before_network_even_on_failure(self):
         observed = []
@@ -176,10 +177,10 @@ class AutoUpdateTests(unittest.TestCase):
             other.start()
         thread.assert_not_called()
         other.poll()
-        self.assertTrue(other.banner.isHidden())
+        self.assertTrue(other.notification.isHidden())
         other.remind_at = time.time() - 1
         other.poll()
-        self.assertFalse(other.banner.isHidden())
+        self.assertFalse(other.notification.isHidden())
         self.assertIn("99.0.0", other.label.text())
         set_language(Language.EN_US, persist=False)
         self.assertIn("New changes", other.notes.toPlainText())
@@ -192,6 +193,45 @@ class AutoUpdateTests(unittest.TestCase):
         self.window.check_software_updates.assert_not_called()
         self.controller.open_update()
         self.window.check_software_updates.assert_called_once()
+        self.controller.poll()
+        self.assertTrue(self.controller.notification.isHidden())
+
+    def test_notification_is_separate_nonmodal_window_without_main_layout_space(self):
+        self.assertEqual(0, self.window.centralWidget().layout().count())
+        self.deliver(offer())
+        self.app.processEvents()
+        notification = self.controller.notification
+        self.assertTrue(notification.isWindow())
+        self.assertFalse(notification.isModal())
+        self.assertEqual(Qt.WindowModality.NonModal, notification.windowModality())
+        self.assertTrue(notification.testAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating))
+        self.assertIsNone(self.app.activeModalWidget())
+        self.assertTrue(self.window.isEnabled())
+        self.assertEqual(0, self.window.centralWidget().layout().count())
+
+    def test_close_and_escape_defer_instead_of_reopening_on_next_poll(self):
+        for action in (lambda: self.controller.notification.close(),
+                       lambda: QTest.keyClick(self.controller.notification, Qt.Key.Key_Escape)):
+            with self.subTest(action=action):
+                self.controller.remind_at = 0
+                self.deliver(offer())
+                action()
+                self.controller.poll()
+                self.assertTrue(self.controller.notification.isHidden())
+                self.assertGreater(self.controller.remind_at, time.time() + 23 * 3600)
+                saved = update_settings(Path(self.temp.name))
+                self.assertEqual(self.controller.remind_at, float(saved.value("remind_after_utc")))
+
+    def test_visible_notification_hides_during_measurement_then_returns(self):
+        self.deliver(offer())
+        self.assertTrue(self.controller.notification.isVisible())
+        self.window._measurement_worker = object()
+        self.controller.poll()
+        self.assertTrue(self.controller.notification.isHidden())
+        self.assertEqual(0, self.controller.remind_at)
+        self.window._measurement_worker = None
+        self.controller.poll()
+        self.assertTrue(self.controller.notification.isVisible())
 
     def test_setting_cancel_and_apply_persist_and_hide(self):
         self.deliver(offer())
@@ -201,7 +241,7 @@ class AutoUpdateTests(unittest.TestCase):
         self.assertTrue(self.controller.settings.value("enabled", True, type=bool))
         dialog._apply()
         self.assertFalse(update_settings(Path(self.temp.name)).value("enabled", True, type=bool))
-        self.assertTrue(self.controller.banner.isHidden())
+        self.assertTrue(self.controller.notification.isHidden())
 
     def test_corrupt_cache_ignored_without_dialog(self):
         self.controller.settings.setValue("cached_offer", '{"sha":"../../invalid"}')

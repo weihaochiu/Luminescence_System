@@ -11,7 +11,7 @@ from threading import Thread
 import time
 
 from PySide6.QtCore import QObject, QSettings, Qt, QTimer
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextBrowser, QVBoxLayout
 
 from core.i18n import i18n, tr
 from core.release_info import format_changes, validate_history, version_tuple
@@ -63,26 +63,32 @@ class AutoUpdateController(QObject):
         self.results: Queue | None = None
         self.deadline = 0.0
         self.remind_at = 0.0
-        self.banner = QFrame(window)
-        self.banner.setObjectName("automaticUpdateBanner")
-        layout = QVBoxLayout(self.banner)
-        row = QHBoxLayout()
+        self.notification = QDialog(window)
+        self.notification.setObjectName("automaticUpdateNotification")
+        self.notification.setModal(False)
+        self.notification.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.notification.resize(640, 130)
+        layout = QVBoxLayout(self.notification)
         self.label = QLabel()
         self.label.setTextFormat(Qt.TextFormat.PlainText)
         self.label.setWordWrap(True)
-        row.addWidget(self.label, 1)
+        layout.addWidget(self.label)
+        row = QHBoxLayout()
         self.notes_button = QPushButton()
         self.update_button = QPushButton()
         self.later_button = QPushButton()
         for button in (self.notes_button, self.update_button, self.later_button):
+            button.setAutoDefault(False)
             row.addWidget(button)
         layout.addLayout(row)
         self.notes = QTextBrowser()
         self.notes.setMaximumHeight(160)
         self.notes.hide()
         layout.addWidget(self.notes)
-        window.centralWidget().layout().insertWidget(0, self.banner)
-        self.banner.hide()
+        self.notification.hide()
+        # The title-bar close button and Escape defer the notice too, rather
+        # than allowing the polling timer to reopen it a second later.
+        self.notification.rejected.connect(self.remind_later)
         self.notes_button.clicked.connect(self.toggle_notes)
         self.update_button.clicked.connect(self.open_update)
         self.later_button.clicked.connect(self.remind_later)
@@ -161,9 +167,10 @@ class AutoUpdateController(QObject):
         visible = bool(self.offer and version_tuple(self.offer.version) > version_tuple(__version__)
                        and self.settings.value("enabled", True, type=bool)
                        and time.time() >= self.remind_at and not self.blocked())
-        self.banner.setVisible(visible)
+        self.notification.setVisible(visible)
 
     def retranslate(self, _language: str = "") -> None:
+        self.notification.setWindowTitle(tr("update.title"))
         self.notes_button.setText(tr("update.auto.notes"))
         self.update_button.setText(tr("update.auto.open"))
         self.later_button.setText(tr("update.auto.later"))
@@ -177,10 +184,11 @@ class AutoUpdateController(QObject):
 
     def open_update(self) -> None:
         if self.blocked():
-            self.banner.hide()
+            self.notification.hide()
             return
         # Recheck through the existing operator flow. Cached metadata never
         # authorizes installation, restart, or a download of executable files.
+        self.remind_later()
         self.window.check_software_updates()
 
     def remind_later(self) -> None:
@@ -188,7 +196,7 @@ class AutoUpdateController(QObject):
         self.settings.setValue("remind_after_utc", self.remind_at)
         self.settings.sync()
         self.notes.hide()
-        self.banner.hide()
+        self.notification.hide()
 
 
 def start_auto_update(window) -> None:
