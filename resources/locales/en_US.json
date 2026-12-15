@@ -1,4 +1,10 @@
 {
+  "update.auto.enabled": "Automatically check for updates at startup",
+  "update.auto.settings_note": "Checks in the background at most once every 24 hours, including failed attempts; applies at next startup. Disabling hides reminders immediately; an ongoing check only records its result. Remind later postpones notices for 24 hours. Settings and the UTC check time are saved in update_check.ini; hover here for its path.",
+  "update.auto.available": "v{latest} available (installed: v{current})",
+  "update.auto.notes": "View changes",
+  "update.auto.open": "Go to update",
+  "update.auto.later": "Remind later (24 hours)",
   "polarity.wiring.title": "Low signal: select cell wiring",
   "polarity.wiring.channel": "Current channel: {channel}",
   "polarity.wiring.instructions": "SMU output and white light are OFF. Diagrams 1 and 3 share one polarity; diagrams 2 and 4 share the other. Select the matching group and its scope, then confirm to continue. Layers run from top to bottom. Red must connect to SMU HI and black to LO. Cancel stops this operation.",

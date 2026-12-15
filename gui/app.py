@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import hashlib
 
-from PySide6.QtCore import QCoreApplication, QLockFile, QStandardPaths
+from PySide6.QtCore import QCoreApplication, QLockFile, QStandardPaths, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 from core.i18n import tr
 from core.release_info import ROOT
@@ -47,6 +47,8 @@ def main() -> int:
     window.show()
     from .software_update import notify_update_startup
     notify_update_startup(window)
+    from .auto_update import start_auto_update
+    QTimer.singleShot(0, lambda: start_auto_update(window))
     return app.exec()
 
 

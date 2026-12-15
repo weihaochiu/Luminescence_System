@@ -49,6 +49,16 @@ SMU／Relay／光源的 OFF 必須由設備確認。Emergency 執行期間禁止
 
 ## 更新與開發驗證
 
+V1.15.0 起主視窗顯示後預設在背景檢查新版。固定查詢 `weihaochiu/Luminescence_System` 的 main commit SHA，再讀該 SHA 的 `release_history.json`；使用數值三段版號比較，無版號提升的 commit 不提醒。這與現行 main／manifest 發佈流程一致，不依賴另建 GitHub Release 或 tag。
+
+「設定 → 一般設定 → 啟動時自動檢查更新」可關閉；開關、固定 `interval_hours=24`、`last_check_utc`（Unix UTC 秒）、快取與稍後提醒時間儲存在 AppData 的 `update_check.ini`（一般設定說明的 tooltip 顯示完整路徑）。每次嘗試包含失敗均計入 24 小時節流，手動檢查不受此限制；啟用於下次啟動生效，關閉立即隱藏提示。讀取設定或保存檢查時間失敗時略過自動檢查並記錄 log。
+
+新版橫幅顯示目前／新版號，提供「查看更新內容」、「前往更新」與「稍後提醒（24 小時）」。修改說明在橫幅下方展開，不開 modal。量測、後處理、拍攝、校正、設備忙碌、Emergency latch、更新復原或關閉期間延後提示；待空閒再顯示。稍後提醒與最近查到的版本跨啟動保留。背景每個 HTTP 請求 timeout 為 5 秒，GUI 在 12 秒後忽略尚未返回的結果；DNS／平台網路中斷可能延後背景 thread 結束，但不等待它退出。無網路／限流／逾時只寫 log，不開錯誤視窗。
+
+**Automatic startup update checks (v1.15.0):** after the main window appears, a background thread reads the main commit SHA and its pinned release history. Numeric major/minor/patch comparison ignores commits without a newer version. Disable this under **Settings → General Settings → Automatically check for updates at startup**. AppData `update_check.ini` stores the enabled flag, fixed 24-hour interval, last attempt in Unix UTC seconds, cached metadata and reminder time; hover over the settings explanation for its path. Failed attempts also count toward the interval. Enabling applies at next startup; disabling hides notices immediately. Manual checks remain available.
+
+The nonmodal banner shows installed/latest versions, inline **View changes**, **Go to update**, and **Remind later (24 hours)**. It waits until measurement/postprocessing, capture/calibration, hardware work, Emergency, recovery and shutdown no longer block presentation. HTTP requests use a 5-second timeout; the GUI ignores pending results after 12 seconds. Network failures only log, and shutdown never waits for this daemon worker. Checks only read metadata; **Go to update** opens the existing operator-controlled update mechanism and checks again. There is no automatic code download, execution, hardware command or relaxation of safety gates. Existing GitHub/HTTPS trust and the independent-signature/pinning backlog remain unchanged.
+
 「說明 → 檢查更新」下載固定 commit SHA 的套件並驗證 manifest；操作者確認重新啟動、設備安全關閉後才安裝依賴於獨立環境，再安裝程式。啟動驗證失敗會復原；終止新版程序失敗時保留 journal 待復原。損壞更新紀錄會隔離保存，未知 job／interpreter 路徑不執行。
 
 目前信任根是 GitHub 帳戶與 HTTPS，manifest 提供完整性比對，不是獨立發佈簽章。開發 checkout 不使用 GUI 安裝器。

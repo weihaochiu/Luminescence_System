@@ -3,6 +3,7 @@ from __future__ import annotations
 """General application settings, including the persisted UI language."""
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -13,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 
 from core.i18n import Language, i18n, set_language, tr
+from .auto_update import update_settings
 
 
 class GeneralSettingsDialog(QDialog):
@@ -21,6 +23,13 @@ class GeneralSettingsDialog(QDialog):
         self.language_combo = QComboBox()
         self.note_label = QLabel()
         self.note_label.setWordWrap(True)
+        self.update_settings = update_settings(parent.application_directory) if parent is not None else None
+        self.auto_update_checkbox = QCheckBox()
+        self.auto_update_checkbox.setChecked(
+            self.update_settings.value("enabled", True, type=bool) if self.update_settings else True
+        )
+        self.update_note = QLabel()
+        self.update_note.setWordWrap(True)
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok
             | QDialogButtonBox.StandardButton.Cancel
@@ -33,6 +42,8 @@ class GeneralSettingsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.addLayout(form)
         layout.addWidget(self.note_label)
+        layout.addWidget(self.auto_update_checkbox)
+        layout.addWidget(self.update_note)
         layout.addWidget(self.buttons)
 
         self._retranslate()
@@ -59,7 +70,17 @@ class GeneralSettingsDialog(QDialog):
             if label is not None:
                 label.setText(tr("settings.language"))
         self.note_label.setText(tr("settings.language_runtime_note"))
+        self.auto_update_checkbox.setText(tr("update.auto.enabled"))
+        self.update_note.setText(tr("update.auto.settings_note"))
+        if self.update_settings:
+            self.update_note.setToolTip(self.update_settings.fileName())
 
     def _apply(self) -> None:
+        if self.update_settings:
+            self.update_settings.setValue("enabled", self.auto_update_checkbox.isChecked())
+            self.update_settings.sync()
+        controller = getattr(self.parent(), "auto_update", None)
+        if controller is not None:
+            controller.poll()
         set_language(self.selected_language)
         self.accept()

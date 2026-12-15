@@ -1,5 +1,14 @@
 # EL／PL 量測設備控制程式需求紀錄
 
+## UPDATE-002 — 啟動時背景版本檢查（1.15.0，2026-12-15）
+
+- 採用既有固定 GitHub repository/main → SHA → 雙語 release_history 來源，與版號／manifest 發佈一致；不增加 Releases／tags 維護依賴，commit 未升版不提醒。
+- 主視窗顯示後由 daemon thread 只讀中繼資料，Qt timer 接收結果；5 秒單次 HTTP timeout／12 秒 GUI 結果等待期限，退出不 join 網路 thread。網路失敗僅 log。
+- 非 modal 橫幅顯示新舊版號及 inline 修改說明；延後到量測、後處理、拍攝、校正、手動工作、Emergency、復原與關閉阻擋解除。未知狀態不提示／不交接。
+- 一般設定提供開關；AppData update_check.ini 保存 enabled、固定 24 小時間隔、UTC 上次嘗試（含失敗）、快取及 24 小時稍後提醒。關閉立即隱藏；啟用下次啟動檢查，手動檢查不受節流影響。
+- 「前往更新」只呼叫既有手動更新入口並重新查詢。檢查不下載／執行程式、不控制 SMU／光源／relay、不更動 fail-closed、Emergency 或 safe-exit。簽章／獨立釘選維持待辦。
+- 驗收涵蓋版號順序、新版／最新、失敗、停用、節流與重啟、稍後提醒、雙語、各種忙碌狀態、設定取消／儲存、背景執行與關閉、無效快取及逾時結果隔離。相關測試 71／71；完整 `python -m unittest discover -s tests -v` 1,226 項，1,225 通過、1 因 Windows symlink 權限略過，350.216 秒、exit 0。首次相關測試受沙箱暫存檔權限阻擋，允許沙箱外執行後通過。紀錄：`local/auto_update_related.log`、`local/auto_update_full.log`。完成中英橫幅／一般設定畫面檢視、版號／歷史／manifest 驗證；網路情境及設備使用模擬測試，未宣告實機或現場網路驗收。
+
 ## V1.14.3 — Muse 模組核對與修正（2026-12-14）
 
 - 核對原始 64 項，保留部分不成立及科學方法取捨理由；各批測試與交付詳見 [核對紀錄](MUSE_REVIEW_20261214.md)。

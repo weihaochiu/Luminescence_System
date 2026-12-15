@@ -1,4 +1,10 @@
 {
+  "update.auto.enabled": "啟動時自動檢查更新",
+  "update.auto.settings_note": "每 24 小時最多背景檢查一次（失敗也計入）；下次啟動套用。關閉後立即隱藏提醒；進行中的檢查只記錄結果。稍後提醒會延後 24 小時。設定與 UTC 檢查時間儲存在 update_check.ini；滑鼠移到此處可查看檔案路徑。",
+  "update.auto.available": "新版 v{latest} 可用（目前 v{current}）",
+  "update.auto.notes": "查看更新內容",
+  "update.auto.open": "前往更新",
+  "update.auto.later": "稍後提醒（24 小時）",
   "polarity.wiring.title": "訊號過低：選擇電池接線方式",
   "polarity.wiring.channel": "目前通道：{channel}",
   "polarity.wiring.instructions": "SMU 輸出與白光已關閉。圖 1、3 極性相同，圖 2、4 極性相同。請依實際接線選擇一組與適用範圍，再按「確認並繼續」。圖中層序由上往下；紅線須接 SMU HI，黑線須接 LO。取消會停止本次操作。",

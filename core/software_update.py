@@ -110,13 +110,13 @@ def target_file(root: Path, name: str) -> Path:
     return candidate
 
 
-def _request(url: str):
+def _request(url: str, *, timeout: float = 30):
     return urlopen(Request(url, headers={"User-Agent": "Luminescence-System-Updater",
-                                        "Accept": "application/vnd.github+json"}), timeout=30)
+                                        "Accept": "application/vnd.github+json"}), timeout=timeout)
 
 
-def _json_url(url: str) -> dict:
-    with _request(url) as response:
+def _json_url(url: str, *, timeout: float = 30) -> dict:
+    with _request(url, timeout=timeout) as response:
         raw = response.read(2 * 1024 * 1024 + 1)
     if len(raw) > 2 * 1024 * 1024:
         raise UpdateError("invalid_package", "Oversized metadata")
@@ -126,12 +126,12 @@ def _json_url(url: str) -> dict:
     return payload
 
 
-def check_latest() -> UpdateOffer:
-    commit = _json_url(f"https://api.github.com/repos/{REPOSITORY}/commits/main")
+def check_latest(*, timeout: float = 30) -> UpdateOffer:
+    commit = _json_url(f"https://api.github.com/repos/{REPOSITORY}/commits/main", timeout=timeout)
     sha = commit.get("sha", "")
     if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise UpdateError("invalid_package", "Invalid commit SHA")
-    history = _json_url(f"https://raw.githubusercontent.com/{REPOSITORY}/{sha}/release_history.json")
+    history = _json_url(f"https://raw.githubusercontent.com/{REPOSITORY}/{sha}/release_history.json", timeout=timeout)
     return UpdateOffer(sha, validate_history(history))
 
 

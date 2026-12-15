@@ -61,6 +61,9 @@ native callback 的 AE 成功／失敗通知帶有串流世代與 AE 操作世�
 
 ## GUI 軟體更新（1.10.0）
 
+- 1.15.0 `gui/auto_update.py` 是獨立的唯讀啟動檢查與提示協調器。`gui.app` 在 show 後以 singleShot 啟動；daemon Python thread 只呼叫既有 `check_latest(timeout=5)`，透過 bounded Queue 回到 GUI timer，無 Qt／硬體引用，關閉不 join。12 秒期限隔離過晚結果。HTTP 中繼資料上限仍為 2 MiB。
+- `update_check.ini` 使用 QSettings INI，記錄固定 24 小時節流、最後嘗試 UTC、快取與稍後提醒；在發出網路請求前保存時間，保存失敗不檢查。快取再次驗證 SHA／release schema，僅作提示；手動更新重新查詢，快取不能授權安裝。
+- 橫幅放在中央區域頂端，更新說明以 plain text inline 展開。提示 gate 沿用 `operation_active()` 並加上視窗停用／隱藏、Emergency latch、光源忙碌、關閉與 pending update；未知狀態 fail closed。僅讀取 gate，不取得／釋放硬體 ownership、不清除 Emergency latch。既有更新器、下載、安全關機與安裝授權均不變。
 - `core/release_info.py` 讀取 `release_history.json`，驗證遞減且不重複的三段版號、日期與雙語說明；主標題、關於及更新視窗均與 `gui.__version__` 對應。
 - `gui/software_update.py` 擁有 modal 更新視窗、Qt thread-pool 工作、目前任務阻擋及 safe-exit handoff。網路／解壓／pip 不在主 Qt thread 執行。量測與後處理以 thread／worker 存在判定，不只檢查 hardware-active。
 - `core/software_update.py` 固定 repository/main；先查 SHA，再讀取該 SHA 的版本歷史並下載相同 commit ZIP。限制下載／解壓大小，拒絕 traversal、Windows alias、symlink、重複路徑，檢查必要檔案、Python 語法及發佈清單雜湊。文字 SHA-256 正規化 CRLF/LF，支援 Windows Git 換行轉換。

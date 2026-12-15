@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.15.0",
+      "date": "2026-12-15",
+      "changes": {
+        "zh-TW": [
+          "啟動後在背景檢查 GitHub 新版，每 24 小時最多一次；可在「設定 → 一般設定 → 啟動時自動檢查更新」關閉，設定與上次檢查時間保存於 update_check.ini。",
+          "新版以非阻擋橫幅顯示目前／新版號，可展開修改說明、前往既有更新流程或延後 24 小時提醒；量測、後處理及 Emergency 等忙碌狀態延後提示。",
+          "網路失敗或逾時只記錄 log；檢查只讀版本資訊，不自動下載或執行程式，不改變 SMU／光源／relay 互斥與安全關機。"
+        ],
+        "en-US": [
+          "Check GitHub for newer versions in the background after startup, at most once every 24 hours. Disable under Settings → General Settings → Automatically check for updates at startup; preferences and the last attempt are saved in update_check.ini.",
+          "A nonmodal banner shows installed/latest versions, inline changes, the existing update entry and a 24-hour reminder. Notifications wait during measurement, postprocessing, Emergency and other busy states.",
+          "Network failures and timeouts only log. Checks read version metadata without downloading or executing code, preserving SMU/light/relay interlocks and safe shutdown."
+        ]
+      }
+    },
+    {
       "version": "1.14.6",
       "date": "2026-12-15",
       "changes": {
