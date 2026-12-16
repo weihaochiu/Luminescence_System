@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.15.2",
+      "date": "2026-12-16",
+      "changes": {
+        "zh-TW": [
+          "手動光源面板明示開關作用於全部 CH、滑桿只調整所選 CH，並同時顯示四通道 PWM 讀回及依 H/L 模式判定的輸出狀態，方便核對接線。",
+          "保存設定與設備讀回分開顯示，不一致時明確標示；Recipe、斷線與重連後不再將保存值誤認為設備值，未連線或讀回失效顯示未確認。",
+          "補齊中英文 H/L 模式操作說明；被拒絕的手動調光記錄原因，維持 Recipe 單通道、硬體互斥、Emergency 與關機復原行為。"
+        ],
+        "en-US": [
+          "Clarify that manual On/Off affects all channels while the slider changes only the selected CH. Show all four PWM readbacks and output states inferred from H/L mode to help check wiring.",
+          "Separate saved manual settings from device readback and explicitly flag differences after Recipe, disconnect and reconnect. Disconnected or invalid readbacks are shown as unconfirmed.",
+          "Explain H/L operation in both languages and log rejected manual brightness requests with reasons, preserving single-channel Recipe illumination, hardware interlocks, Emergency and shutdown/recovery behavior."
+        ]
+      }
+    },
+    {
       "version": "1.15.1",
       "date": "2026-12-15",
       "changes": {

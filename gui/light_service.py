@@ -187,7 +187,15 @@ class LightService(QObject):
         return self.state.connected and self._send("refresh")
 
     def set_level(self, channel: int, value: int) -> None:
-        if not self.editable or channel not in range(1, 5) or not 0 <= value <= 255:
+        if not self.editable:
+            self._trace("WARN", f"Manual brightness rejected: channel={channel!r}, value={value!r}; "
+                        f"ready={self.state.ready}, locks={sorted(self.locks)}, busy={self.busy!r}, "
+                        f"off_pending={self._off_pending!r}, safety_pending={bool(self._safety)}, "
+                        f"stopping={self._stopping}, stopped={self._stopped}")
+            return
+        if channel not in range(1, 5) or not 0 <= value <= 255:
+            self._trace("WARN", f"Manual brightness rejected: channel={channel!r}, value={value!r}; "
+                        "channel/value out of range")
             return
         values = list(self.levels)
         values[channel - 1] = value

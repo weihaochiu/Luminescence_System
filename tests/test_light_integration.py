@@ -1,6 +1,7 @@
 """Production light integration, using fake serial devices only."""
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -15,7 +16,7 @@ from shiboken6 import isValid
 
 from qt_test_utils import ensure_qapplication
 from test_gsp4h_controller import FakeDevice, FakeRegistry, READ_COMMANDS
-from core.i18n import Language, configure_i18n, set_language
+from core.i18n import Language, configure_i18n, set_language, tr
 from gui.light_panel import LightPanel, LightSettingsDialog
 from gui.light_service import LightService
 from gui.main_window import MainWindow
@@ -101,6 +102,168 @@ class LightIntegrationTests(unittest.TestCase):
         self.assertEqual([31, 32, 137, 34], self.registry.devices["COM6"].values)
         panel.channel.setCurrentIndex(0)
         self.assertEqual(31, panel.level.value())
+
+    def test_panel_shows_all_channels_and_global_power_preserves_existing_scope(self):
+        service = self.service()
+        self.connect(service)
+        panel = LightPanel(service)
+        self.widgets.append(panel)
+        panel.channel.setCurrentIndex(2)
+        self.assertIn("全部 CH", panel.scope.text())
+        panel.power_button.click()
+        self.wait(lambda: not service.busy)
+        self.assertEqual("L", service.state.mode)
+        for channel, labels in panel.channel_readbacks.items():
+            self.assertEqual(str(30 + channel), labels[1].text())
+            self.assertEqual(tr("light.output_dark"), labels[2].text())
+        panel.power_button.click()
+        self.wait(lambda: not service.busy)
+        self.assertEqual((31, 32, 33, 34), service.state.brightness)
+        self.assertEqual("H", service.state.mode)
+        for labels in panel.channel_readbacks.values():
+            self.assertEqual(tr("light.output_enabled"), labels[2].text())
+
+    def test_panel_marks_pending_level_difference_until_device_verifies(self):
+        service = self.service()
+        self.connect(service)
+        panel = LightPanel(service)
+        self.widgets.append(panel)
+        self.registry.block_command = b"SA0140#"
+        panel.slider.setValue(140)
+        self.assertEqual(140, panel.level.value())
+        self.assertEqual("31", panel.channel_readbacks[1][1].text())
+        self.assertEqual(tr("light.level_differs", requested=140, actual=31), panel.level_feedback.text())
+        self.wait(self.registry.started.is_set)
+        panel.slider.setValue(141)
+        self.registry.release.set()
+        self.wait(lambda: not service.busy and service.state.brightness[0] == 141)
+        self.assertEqual("141", panel.channel_readbacks[1][1].text())
+        self.assertEqual(tr("light.level_matches", requested=141, actual=141), panel.level_feedback.text())
+
+    def test_panel_recipe_readbacks_do_not_masquerade_as_manual_preferences(self):
+        service = self.service()
+        self.connect(service)
+        panel = LightPanel(service)
+        self.widgets.append(panel)
+        panel.channel.setCurrentIndex(1)
+        saved = service.levels
+        service.set_locked("recipe", True)
+        self.assertTrue(service.verify_dark())
+        service.recipe_illumination(2, 137, lambda: None)
+        self.assertEqual(["0", "137", "0", "0"],
+                         [labels[1].text() for labels in panel.channel_readbacks.values()])
+        self.assertEqual(tr("light.output_enabled"), panel.channel_readbacks[2][2].text())
+        self.assertEqual(tr("light.output_zero"), panel.channel_readbacks[1][2].text())
+        self.assertTrue(service.verify_dark())
+        service.set_locked("recipe", False)
+        self.assertEqual(saved, service.levels)
+        self.assertEqual(saved[1], panel.slider.value())
+        self.assertEqual(tr("light.level_differs", requested=32, actual=137), panel.level_feedback.text())
+        for labels in panel.channel_readbacks.values():
+            self.assertEqual(tr("light.output_dark"), labels[2].text())
+        # Explicit manual On still restores all four manual preferences.
+        panel.power_button.click()
+        self.wait(lambda: not service.busy)
+        self.assertEqual(saved, service.state.brightness)
+
+    def test_panel_disconnect_reconnect_shows_unknown_then_zero_not_saved_levels(self):
+        service = self.service()
+        self.connect(service)
+        panel = LightPanel(service)
+        self.widgets.append(panel)
+        self.assertTrue(service.off(disconnect=True))
+        self.wait(lambda: not service.busy)
+        self.assertEqual([0, 0, 0, 0], self.registry.devices["COM6"].values)
+        self.assertEqual(31, panel.level.value())
+        self.assertEqual(tr("light.level_unconfirmed", requested=31), panel.level_feedback.text())
+        for labels in panel.channel_readbacks.values():
+            self.assertEqual(tr("light.unconfirmed"), labels[1].text())
+            self.assertEqual(tr("light.unconfirmed"), labels[2].text())
+        self.registry.commands.clear()
+        self.assertTrue(service.connect_port("COM6"))
+        self.wait(lambda: not service.busy)
+        self.assertEqual(tr("light.level_differs", requested=31, actual=0), panel.level_feedback.text())
+        for labels in panel.channel_readbacks.values():
+            self.assertEqual("0", labels[1].text())
+            self.assertEqual(tr("light.output_dark"), labels[2].text())
+        self.assertTrue(all(c in READ_COMMANDS for _, c in self.registry.commands))
+
+    def test_panel_safe_off_and_connection_fault_cannot_show_stale_output(self):
+        service = self.service()
+        self.connect(service)
+        panel = LightPanel(service)
+        self.widgets.append(panel)
+        self.assertTrue(service.verify_dark(zero=True))
+        self.assertEqual(tr("light.level_differs", requested=31, actual=0), panel.level_feedback.text())
+        self.assertTrue(all(labels[1].text() == "0" for labels in panel.channel_readbacks.values()))
+        service._worker.controller.transport.close()
+        service._connection_fault(service._worker.controller.connection_fault())
+        self.assertFalse(panel.slider.isEnabled())
+        self.assertEqual(tr("light.level_unconfirmed", requested=31), panel.level_feedback.text())
+        self.assertTrue(all(labels[2].text() == tr("light.unconfirmed")
+                            for labels in panel.channel_readbacks.values()))
+
+    def test_panel_bilingual_mode_hints_survive_locks_and_do_not_issue_commands(self):
+        service = self.service()
+        self.connect(service)
+        panel = LightPanel(service)
+        self.widgets.append(panel)
+        for language, dark_phrase, on_phrase, scope_phrase in (
+            (Language.ZH_TW, "調整強度也不會點燈", "切換 H", "全部 CH"),
+            (Language.EN_US, "changing brightness does not turn the light on", "switch to H", "ALL channels"),
+        ):
+            with self.subTest(language=language):
+                self.assertTrue(service.verify_dark())
+                before = list(self.registry.commands)
+                set_language(language, persist=False)
+                service.set_locked("recipe", True)
+                self.assertIn(dark_phrase, panel.hint.text())
+                self.assertIn(on_phrase, panel.hint.text())
+                self.assertIn(scope_phrase, panel.scope.text())
+                self.assertIn(tr("light.locked"), panel.hint.text())
+                service.set_locked("recipe", False)
+                self.assertEqual(before, self.registry.commands)
+                self.assertTrue(service.enable())
+                self.wait(lambda: not service.busy)
+                self.assertIn(tr("light.mode_h_hint"), panel.hint.text())
+
+    def test_rejected_level_logs_reason_without_state_signals_or_device_writes(self):
+        service = self.service()
+        self.connect(service)
+        cases = (
+            ("state", replace(service.state, connected=False), "ready=False"),
+            ("locks", {"recipe"}, "recipe"),
+            ("locks", {"emergency"}, "emergency"),
+            ("busy", "enable", "busy='enable'"),
+            ("_off_pending", "off", "off_pending='off'"),
+            ("_safety", [object()], "safety_pending=True"),
+            ("_stopping", True, "stopping=True"),
+        )
+        before, levels = list(self.registry.commands), service.levels
+        changes, failures, faults = QSignalSpy(service.changed), QSignalSpy(service.failed), QSignalSpy(service.fault)
+        for attribute, value, reason in cases:
+            with self.subTest(reason=reason), patch.object(service, attribute, value):
+                cancel = service._cancel.is_set()
+                service.set_level(2, 199)
+                self.assertIn("WARN Manual brightness rejected: channel=2, value=199", service.logs[-1])
+                self.assertIn(reason, service.logs[-1])
+                self.assertEqual(cancel, service._cancel.is_set())
+                self.assertEqual(levels, service.levels)
+                self.assertEqual({}, service._pending)
+                self.assertFalse(service._timer.isActive())
+                self.assertFalse(service._save_timer.isActive())
+        self.assertEqual(before, self.registry.commands)
+        self.assertEqual((0, 0, 0), (changes.count(), failures.count(), faults.count()))
+
+    def test_out_of_range_level_rejection_is_logged(self):
+        service = self.service()
+        self.connect(service)
+        saved = service.levels
+        for channel, value in ((0, 40), (5, 40), (1, -1), (1, 256)):
+            service.set_level(channel, value)
+            self.assertIn("channel/value out of range", service.logs[-1])
+        self.assertEqual(saved, service.levels)
+        self.assertFalse(service._pending)
 
     def test_dark_adjustment_never_enables_and_off_preserves_levels(self):
         self.registry.devices["COM6"].mode = "L"

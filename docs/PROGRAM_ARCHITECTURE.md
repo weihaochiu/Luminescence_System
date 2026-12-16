@@ -81,6 +81,8 @@ native callback 的 AE 成功／失敗通知帶有串流世代與 AE 操作世�
 
 - `gui/light_service.py` 管理主程式唯一的光源 session、延遲建立的 QThread、每通道最新值合併、原子亮度保存、安全命令優先排程與有界驗證等待。協定／探索／驅動直接共用 `tools/gsp4h_controller/`，不複製另一套硬體邏輯，也不建立獨立工具視窗。
 - `gui/light_panel.py` 提供精簡 Sidebar 光源面板和設定選單的進階對話框；兩者共用服務。CH selection 只選擇編輯對象；重新翻譯與讀回更新採 QSignalBlocker，不送硬體命令。設定視窗關閉不關燈、不斷線。
+- V1.15.2 主面板保留全機 enable／off，明示與單 CH 滑桿的範圍差別；四列同時呈現 state.brightness 與 mode 推得的輸出狀態，非光學量測。ready=False（包括斷線）一律標未確認；連線中顯示最近完成操作的讀回，無新增輪詢。滑桿繼續使用 levels，但名稱標保存值，另列所選 CH 的讀回／不一致提示，不在 Recipe 或重新連線時覆寫偏好。H/L 操作說明與既有錯誤／lock hint 並列。
+- `LightService.set_level()` 拒絕時只透過既有 `_trace`／1500 行 deque 記錄 WARN 與 gate 狀態，不發 notice／failed／fault，不改排程、硬體命令及互斥／Emergency／shutdown/recovery 語意。
 - `gui/main_window_light.py` 負責主視窗的初始化、設定視窗生命週期、SMU／Emergency policy 及中央錯誤 routing。光源錯誤使用 COMM-201／COMM-203；輸入／保存失敗沿用 CFG-101／FILE-201。
 - 主程式保存至 AppData `light_brightness.json`；首次沒有設定時匯入 GenericConfigLocation 下 `Luminescence_GSP4H/brightness.json`，不改來源。QSettings 保存 canonical parity、啟動偏好、上次成功 PORT／轉接器序號，不保存自動 ON 命令。
 - CH 自訂名稱以 QSettings `light/channels/{1..4}/name` 持久化，由 LightService 存取並發布 changed。LightSettingsDialog 的名稱欄位自動保存；LightPanel 透過 QSignalBlocker 原地更新顯示文字及 tooltip，保留選取及整數 itemData。名稱不參與串口命令、亮度 schema 或燈具連接判定。

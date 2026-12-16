@@ -6,7 +6,7 @@ from pathlib import Path
 from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox,
+    QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSlider, QSpinBox,
     QVBoxLayout, QWidget,
 )
 
@@ -44,6 +44,9 @@ class LightPanel(QWidget):
         self.power_button = QPushButton()
         self.power_button.clicked.connect(self._toggle)
         layout.addWidget(self.power_button)
+        self.scope = QLabel()
+        self.scope.setWordWrap(True)
+        layout.addWidget(self.scope)
         form = QFormLayout()
         self.channel_label = QLabel()
         self.channel = QComboBox()
@@ -66,6 +69,24 @@ class LightPanel(QWidget):
         controls.addWidget(self.level)
         form.addRow(self.level_label, controls)
         layout.addLayout(form)
+        self.level_feedback = QLabel()
+        self.level_feedback.setWordWrap(True)
+        layout.addWidget(self.level_feedback)
+        self.readbacks = QGroupBox()
+        readback_grid = QGridLayout(self.readbacks)
+        self.readback_headers = [QLabel() for _ in range(3)]
+        for column, label in enumerate(self.readback_headers):
+            label.setWordWrap(True)
+            readback_grid.addWidget(label, 0, column)
+        self.channel_readbacks = {}
+        for channel in range(1, 5):
+            labels = tuple(QLabel() for _ in range(3))
+            for column, label in enumerate(labels):
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setWordWrap(True)
+                readback_grid.addWidget(label, channel, column)
+            self.channel_readbacks[channel] = labels
+        layout.addWidget(self.readbacks)
         self.hint = QLabel()
         self.hint.setWordWrap(True)
         layout.addWidget(self.hint)
@@ -97,7 +118,8 @@ class LightPanel(QWidget):
                 self.channel.setItemText(index, label)
                 self.channel.setItemData(index, label, Qt.ItemDataRole.ToolTipRole)
         self.channel.setToolTip(self.channel.currentText())
-        self.level_label.setText(tr("light.level"))
+        self.scope.setText(tr("light.manual_scope"))
+        self.level_label.setText(tr("light.manual_level"))
         off = service.state.shutdown_required and (
             service.state.mode != "L" or service.busy == "enable")
         self.power_button.setProperty("powerAction", "off" if off else "on")
@@ -110,6 +132,7 @@ class LightPanel(QWidget):
         with QSignalBlocker(self.slider), QSignalBlocker(self.level):
             self.slider.setValue(value)
             self.level.setValue(value)
+        self._refresh_readbacks(value)
         self.slider.setEnabled(service.editable)
         self.level.setEnabled(service.editable)
         self.channel.setEnabled(not service.locks)
@@ -119,11 +142,44 @@ class LightPanel(QWidget):
             hint = tr("light." + service.notice)
         elif service.locks:
             hint = tr("light.locked")
-        elif service.state.ready:
-            hint = tr("light.mode", mode=service.state.mode)
         else:
             hint = ""
+        if service.state.ready:
+            mode_hint = tr("light.mode", mode=service.state.mode)
+            if service.state.mode == "L":
+                mode_hint += "\n" + tr("light.mode_l_hint")
+            elif service.state.mode == "H":
+                mode_hint += "\n" + tr("light.mode_h_hint")
+            hint = "\n".join(part for part in (hint, mode_hint) if part)
         self.hint.setText(hint)
+
+    def _refresh_readbacks(self, requested: int) -> None:
+        """Display device evidence separately from retained manual preferences.
+
+        Output is inferred from the last verified mode/PWM, not optical feedback.
+        Disconnected/invalid snapshots must never appear as confirmed output.
+        """
+        state = self.service.state
+        self.readbacks.setTitle(tr("light.channel_readbacks"))
+        for label, key in zip(self.readback_headers, ("channel", "device_level", "output_state")):
+            label.setText(tr("light." + key))
+        for channel, (name, level, output) in self.channel_readbacks.items():
+            name.setText(self.channel.itemText(channel - 1))
+            actual = state.brightness[channel - 1] if state.ready else None
+            level.setText(str(actual) if actual is not None else tr("light.unconfirmed"))
+            if actual is None or state.mode not in ("H", "L"):
+                key = "unconfirmed"
+            elif state.mode == "L":
+                key = "output_dark"
+            elif actual == 0:
+                key = "output_zero"
+            else:
+                key = "output_enabled"
+            output.setText(tr("light." + key))
+        actual = state.brightness[self.channel.currentData() - 1] if state.ready else None
+        key = ("level_unconfirmed" if actual is None else
+               "level_matches" if actual == requested else "level_differs")
+        self.level_feedback.setText(tr("light." + key, requested=requested, actual=actual))
 
 
 class LightSettingsDialog(QDialog):

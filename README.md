@@ -19,6 +19,16 @@ V1.14.4 起 metadata 明示前置 Dark 與未校正 persistence，記錄 runner 
 
 V1.14.5 起未啟用模式中的無效 Recipe 參數也需要修正；Dark 實際曝光容許 1 μs 刻度差異，Gain 仍須完全相同。更新 pending 紀錄損壞會阻擋程式啟動，復原失敗保持設備操作停用；請保留 journal，確認相關程序停止後由維護人員復原，勿手動刪除紀錄略過保護。
 
+## 手動光源與設備讀回（V1.15.2）
+
+手動「開啟／關閉光源」仍作用於全部四個 CH；開啟會在 L 下套用四通道保存值，再驗證 H。滑桿僅修改目前選定的 CH，不切換 H/L。L 常暗下調整強度不會點燈，必須按「開啟光源」。Recipe 保持「目標 CH＝intensity，其餘＝0」，不覆寫手動保存值。
+
+主面板同時顯示四通道最近完成的 PWM 讀回及依模式判定的輸出狀態；滑桿明示為「手動設定（保存值）」，下方另列設備讀回及差異。Recipe、safe-off、斷線重連後不再混淆兩者；未連線或讀回失效顯示「未確認」。H／PWM > 0 表示控制器輸出啟用，H／0 為零輸出，L 為常暗；這不是實測光強，也無法偵測插錯 CH，仍須核對燈具接線。外部手動改動控制盒後可在「光源設定」重新讀取設備。
+
+被拒絕的手動強度調整會在光源通訊紀錄留下 WARN、CH、值與 ready／lock／busy／關燈待辦等原因；不送出命令，不改變保存值或安全狀態。
+
+**Manual light readback (v1.15.2):** On/Off still controls all four channels; On applies all saved levels while dark before verifying H. The slider edits only the selected CH and never switches H/L. In L, use **Turn Light On** to enable output. All four latest PWM readbacks and mode-derived output states are visible alongside the saved manual setting and an explicit difference indicator. Recipe keeps only the target channel at the requested intensity and preserves manual preferences. Disconnect or invalid readback shows **Unconfirmed**; reconnect shows freshly read values. Output states are controller settings, not measured optical output or wiring detection. Refresh in Light Settings after external controller changes. Rejected edits log their reasons without changing device or safety behavior.
+
 ## 影像與量測紀錄
 
 - 科學主檔是 MONO16 TIFF，保留原始容器 DN、有效位深與對齊資訊；RGB 預覽／PNG／JPG footer 是顯示用途。

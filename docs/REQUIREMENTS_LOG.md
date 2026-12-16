@@ -1,5 +1,16 @@
 # EL／PL 量測設備控制程式需求紀錄
 
+## LIGHT-REVIEW-001 — 手動控制範圍與設備讀回修正（1.15.2，2026-12-16）
+
+- 逐項獨立核對 V1.15.1／2a02751：滑桿 → 80 ms 合併 → brightness 寫入／讀回正常，Recipe 單通道與序列化亦正常；問題在手動全機開關、單 CH 調整與保存值顯示的操作歧義。
+- 第 1 項採保留全機開關、主面板同時顯示四通道讀回／輸出狀態。H/L 是全機模式，單 CH 開關需額外管理零值與恢復，且無法在 L 下只開一個 CH 又維持其他 CH 完整狀態；不採此方案以避免擴大硬體／安全狀態改動。原 enable／off 測試與 Recipe 目標 CH＝intensity、其餘＝0 規格保持。
+- 第 2 項採保留滑桿手動保存值、明確標示與設備讀回的差異，以免讀回延遲讓連續拖曳跳回舊值。四通道表格只用 state.brightness；斷線／失效顯示未確認，重連使用新讀回。Recipe 不覆寫手動偏好。
+- 第 3 項補雙語 L 模式「調整不點燈／開啟才套用四通道並切 H」與 H／零值語意，鎖定訊息旁仍顯示模式說明。
+- 第 4 項只增加拒絕調光的有界通訊 WARN，列 CH、值與各 gate 狀態，不發 failed／fault、不改 notice、pending、保存值或 fail-closed。
+- 輸出標示由控制器 H/L 與 PWM 推得，不是光強感測，也不能自動識別燈具插錯 CH。SMU／光源／relay 互斥、Emergency、shutdown/recovery 完全沿用。
+- 驗收包含四通道全開關、連續拖曳、Recipe 後顯示、safe-off、斷線重連、失聯、雙語 hint，以及各拒絕 gate 不產生副作用；實體接線與發光仍需現場驗收。
+- 驗證：相關測試 136／136 通過（光源整合 44、共用控制器 76、Recipe PL 16）。完整套件 1,237 項，1,236 通過、1 因 Windows symlink 權限略過，373.476 秒、exit 0；已檢視中英文主視窗側欄。首次完整執行在既有更新器外部程序測試清理 startup.log 時發生 WinError 32，單項及完整重跑均通過，未修改更新／recovery 程式。紀錄：`local/light_review_full_first_attempt.log`、`local/light_review_full.log`。
+
 ## UPDATE-002 修正 — 獨立更新通知視窗（1.15.1，2026-12-15）
 
 - 依使用者回饋，移除主畫面常駐橫幅，改為獨立非模態 QDialog；不佔中央 layout，不阻擋主畫面操作，不自動取得焦點。
