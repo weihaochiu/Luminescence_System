@@ -1,5 +1,12 @@
 # EL 量測設備控制程式架構
 
+## SMU 手動即時參數更新（1.16.0）
+
+- `SMUUIState.manual_live_editable` 獨立於輸出 OFF 時的 `manual_editable`，只開放已確認 Manual ON 的設定值與 Compliance。`ManualSMUPanel` 用單次 300 ms timer 合併已確認輸入；Enter／focus-out 立即送出。面板不接觸硬體，`live_update_requested` 由 `MainWindowDeviceMixin.request_manual_smu_update()` 路由到控制器；I/O 忙碌回 False 時合併重試最新值。
+- `SMUControlManager.request_manual_update()` 使用既有單一 executor／I/O lock，沿用 session generation、已驗證 channel／relay、source mode 及 manual polarity factor。送出前驗證 requested／physical safety；worker 前後驗證 routing／authoritative OUTPUT ON，不改 ownership 或 OUTPUT、不重新執行極性流程。Stop／Emergency latch 在每次硬體寫入前重新檢查，failure 沿用 `_submit` 的 safe-shutdown；routing mismatch 保留 external-interlock fault。
+- `SMUDriver.update_*_source_parameters()` 明確要求不切模式、不切 OUTPUT，基底拒絕不支援的 driver，禁止 fallback 到 configure。B2900 驗證模式、Compliance 與 level 讀回，降低 Compliance 時先限流／限壓、增加時先改 level，限制中間功率組合；既有 configure 與 Recipe sweep API 保持原行為。
+- `command_applied` 代表硬體讀回確認後的最新成功值，供面板套用狀態與拒絕復原使用；實測 V／J 維持原監測來源。UI pending timer 在離開 Manual ON 及按停止時取消，舊 session 不會重送或重新開輸出。雙語提示及版本／更新說明沿用共用來源。
+
 ## V1.14.3 模組責任與失敗處理
 
 - main_window_measurement 以獨立 preflight guard 防止驗證等待中的重入；camera_preflight_wait 允許排隊影格完成驗證，並核對 Emergency generation。

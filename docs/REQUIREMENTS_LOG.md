@@ -1,5 +1,15 @@
 # EL／PL 量測設備控制程式需求紀錄
 
+## SMU-LIVE-001 — 手動輸出期間即時調整參數（1.16.0，2026-12-17）
+
+- 使用者回報手動給電流／電壓後參數全部反灰，要求在手動輸出狀態 live 修改。
+- 僅在已連線、支援、MANUAL ownership、OUTPUT_ON 且 authoritative OUTPUT ON 時，開放設定值與 Compliance；通道、模式、面積保留停止後修改。Recipe、極性確認、切換、Emergency、Fault、UNKNOWN、斷線仍鎖定。
+- 鍵盤 Enter／離開欄位即套用；箭頭 300 ms 合併，遇監測 I/O 忙碌只重試最新值。即時套用維持 ON、不切 Relay、不開白光、不重新量 Jsc／Voc，沿用當次極性並保留面積換算。
+- requested／physical 兩者均驗證安全限制，拒絕時恢復最後成功值。B2900 核對 source mode、Compliance 與 source-level 讀回；收緊 Compliance 優先，放寬則先改 level，避免中間 level × Compliance 超過前後組合。
+- 控制器核對 session generation、routing 及前後 OUTPUT ON；停止／Emergency 取消尚未完成的寫入，從不經 live update 發出 OUTPUT ON。通訊／讀回失敗安全關閉，接線錯誤保留 fault latch。
+- 驗收涵蓋 CC／CV、正常／反向、單位換算、合併／重試、超限拒絕、讀回／routing 失敗及停止／Emergency；設備行為使用模擬驗證，現場仍需實機驗收。
+- 補驗連續編輯改回原值、拒絕後前一筆命令才成功，以及滑鼠按停止造成 focus-out 時不得先送出未確認輸入。相關測試 164／164 通過；完整 `python -m unittest discover -s tests -v` 共 1,260 項，1,259 通過、1 因 Windows symlink 權限略過，342.703 秒、exit 0。已檢視中英文面板與完成版號／歷史／manifest 檢查；測試紀錄為 `local/manual_smu_live_related.log`、`local/manual_smu_live_full.log`。相關測試最初受沙箱暫存檔權限阻擋，改在授權的沙箱外環境通過。
+
 ## LIGHT-REVIEW-001 — 手動控制範圍與設備讀回修正（1.15.2，2026-12-16）
 
 - 逐項獨立核對 V1.15.1／2a02751：滑桿 → 80 ms 合併 → brightness 寫入／讀回正常，Recipe 單通道與序列化亦正常；問題在手動全機開關、單 CH 調整與保存值顯示的操作歧義。

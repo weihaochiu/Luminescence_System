@@ -19,6 +19,14 @@ V1.14.4 起 metadata 明示前置 Dark 與未校正 persistence，記錄 runner 
 
 V1.14.5 起未啟用模式中的無效 Recipe 參數也需要修正；Dark 實際曝光容許 1 μs 刻度差異，Gain 仍須完全相同。更新 pending 紀錄損壞會阻擋程式啟動，復原失敗保持設備操作停用；請保留 journal，確認相關程序停止後由維護人員復原，勿手動刪除紀錄略過保護。
 
+## SMU 手動即時調整（V1.16.0）
+
+在「SMU 手動輸出」選好通道、模式、元件面積及初始設定後按「輸出」，完成本次極性確認並進入 OUTPUT ON，即可修改電流密度（CC）／電壓（CV）與 Compliance。鍵盤輸入以 Enter 或離開欄位確認；箭頭連續調整會在停止 0.3 秒後合併套用最新值。面板顯示等待、套用中及已套用狀態，實測 V／J 繼續監控。
+
+即時調整維持輸出 ON、目前通道與本次確認的極性，CC 依固定面積將 mA/cm² 換算 A，CV 的電流 Compliance 同樣依面積換算。通道、CC／CV 模式及面積須先按「停止」再改；重新輸出仍重新確認極性。超出電流／電壓、Compliance 或功率安全上限時不送命令，恢復上次確認值並回報錯誤。硬體讀回或 routing 驗證失敗時執行安全關閉；停止／Emergency／斷線會取消尚未送出的調整。
+
+**Manual SMU live adjustment (v1.16.0):** After starting Manual output and confirming polarity, edit the CC current density or CV voltage and Compliance while OUTPUT stays ON. Press Enter or leave the field to confirm typed input; arrow edits coalesce after a 0.3 s pause. Pending/applying/applied status and measured V/J remain visible. Updates retain the channel, area and session polarity; stop before changing channel, mode or area. Unsafe values restore the last confirmed settings, hardware/routing failures trigger safe shutdown, and Stop/Emergency cancels pending edits. Device testing is still required before on-site acceptance.
+
 ## 手動光源與設備讀回（V1.15.2）
 
 手動「開啟／關閉光源」仍作用於全部四個 CH；開啟會在 L 下套用四通道保存值，再驗證 H。滑桿僅修改目前選定的 CH，不切換 H/L。L 常暗下調整強度不會點燈，必須按「開啟光源」。Recipe 保持「目標 CH＝intensity，其餘＝0」，不覆寫手動保存值。

@@ -2,6 +2,20 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.16.0",
+      "date": "2026-12-17",
+      "changes": {
+        "zh-TW": [
+          "SMU 手動輸出 ON 期間可即時修改電流密度／電壓設定值及 Compliance；完成輸入或停止按箭頭調整 0.3 秒後自動套用，顯示等待、套用中與完成狀態，無須停止並重做極性確認。",
+          "即時調整沿用本次通道與極性，維持 OUTPUT ON 並核對參數讀回；通道、模式及元件面積仍須先停止再修改。數值超出安全範圍時拒絕並恢復上次確認值，通訊／接線異常沿用安全關閉，停止與 Emergency 會取消待送調整。"
+        ],
+        "en-US": [
+          "Adjust SMU current density or voltage and Compliance live during Manual OUTPUT ON. Finishing input or pausing arrow adjustments for 0.3 seconds applies the latest values, with pending/applying/applied status, without stopping for another polarity check.",
+          "Live updates retain the session channel and polarity, keep OUTPUT ON and verify parameter readbacks. Stop before changing channel, mode or device area. Unsafe values are rejected and restored to the last confirmed values; communication/routing failures use safe shutdown, and Stop or Emergency cancels pending edits."
+        ]
+      }
+    },
+    {
       "version": "1.15.2",
       "date": "2026-12-16",
       "changes": {

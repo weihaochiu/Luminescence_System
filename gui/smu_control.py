@@ -1014,6 +1014,80 @@ class SMUControlManager(QObject):
         self.ownership_changed.emit(SMUOwnership.MANUAL.value)
         return True
 
+    def request_manual_update(
+        self, channel_id: str, mode: str, requested: float, compliance: float,
+    ) -> bool:
+        """Update the established Manual session without rerouting or cycling ON."""
+        self.safety.validate(mode, requested, compliance)
+        with self._lock:
+            self._ensure_normal_output_allowed_locked()
+            if (
+                self._driver is None
+                or self._ownership is not SMUOwnership.MANUAL
+                or self._operation_state is not SMUOperationState.OUTPUT_ON
+                or not self._output_enabled
+                or self._output_state is not SMUOutputState.ON
+            ):
+                raise SMUInterlockError(tr("smu.error_live_update_unavailable"))
+            if (
+                channel_id != self._active_manual_channel
+                or not channel_id
+                or mode != self._mode
+                or self._active_manual_relay is None
+                or self._manual_routing_verify is None
+                or self._manual_polarity.factor not in (-1, 1)
+            ):
+                raise SMUInterlockError(tr("smu.error_live_update_context"))
+            if self._pending:
+                return False
+            generation = self._manual_generation
+            factor = self._manual_polarity.factor
+            physical = float(requested) * factor
+            self.safety.validate(mode, physical, compliance)
+            verify_channel = self._manual_routing_verify
+            relay = self._active_manual_relay
+
+            def verify_routing() -> None:
+                try:
+                    if verify_channel(channel_id) != relay:
+                        raise SMUInterlockError("SMU routing changed during live parameter update")
+                except Exception as exc:
+                    self.request_external_interlock(str(exc))
+                    raise
+
+            def operation() -> None:
+                check_cancel = lambda: self._check_manual_generation(generation)
+                with self._io_lock, self._output_enable_lock:
+                    driver = self._required_driver()
+                    check_cancel()
+                    verify_routing()
+                    check_cancel()
+                    if self._query_output_or_latch(driver, "manual live update precheck") is not True:
+                        raise SMUInterlockError(tr("smu.error_live_update_unavailable"))
+                    check_cancel()
+                    if mode == "CV":
+                        driver.update_voltage_source_parameters(
+                            physical, compliance, check_cancel=check_cancel,
+                        )
+                    else:
+                        driver.update_current_source_parameters(
+                            physical, compliance, check_cancel=check_cancel,
+                        )
+                    check_cancel()
+                    verify_routing()
+                    check_cancel()
+                    if self._query_output_or_latch(driver, "manual live update confirmation") is not True:
+                        raise SMUInterlockError(tr("smu.error_live_update_unavailable"))
+                    check_cancel()
+                LOG.info(
+                    "MANUAL_SMU LIVE_UPDATE channel=%s relay=%d mode=%s "
+                    "requested=%+.9g physical=%+.9g compliance=%g factor=%+d generation=%d",
+                    channel_id, relay, mode, requested, physical, compliance, factor, generation,
+                )
+                self.command_applied.emit(mode, requested, physical, compliance, factor)
+
+            return self._submit(operation, cleanup_owner=SMUOwnership.MANUAL)
+
     def request_manual_off(self) -> bool:
         """Accept fail-safe OFF even when ownership/state/readback is stale or busy."""
 

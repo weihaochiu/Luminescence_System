@@ -38,10 +38,12 @@ LOG = logging.getLogger(__name__)
 
 PERSISTENCE_DEBOUNCE_INTERVAL_MS = 300
 PERSISTENCE_RETRY_INTERVAL_MS = 2000
+LIVE_UPDATE_INTERVAL_MS = 300
 
 
 class ManualSMUPanel(QWidget):
     output_requested = Signal(str, str, float, float, float)
+    live_update_requested = Signal(str, str, float, float)
     output_off_requested = Signal()
     handover_requested = Signal()
 
@@ -64,6 +66,11 @@ class ManualSMUPanel(QWidget):
             else None
         )
         self._settings_dirty = False
+        self._applied_values: tuple[float, float] | None = None
+        self._live_status_key = "smu.live_update_applied"
+        self._live_update_timer = QTimer(self)
+        self._live_update_timer.setSingleShot(True)
+        self._live_update_timer.timeout.connect(self._emit_live_update)
 
         self.state_message = QLabel(self._ui_state.manual_lock_reason)
         self.state_message.setWordWrap(True)
@@ -95,6 +102,9 @@ class ManualSMUPanel(QWidget):
 
         self.output_button = QPushButton(tr("smu.output"))
         self.output_button.setObjectName("manualOutputToggle")
+        self.live_update_status = QLabel()
+        self.live_update_status.setWordWrap(True)
+        self.live_update_status.setVisible(False)
         self.handover_button = QPushButton(tr("smu.safe_handover_manual"))
         self.handover_button.setVisible(False)
 
@@ -124,6 +134,7 @@ class ManualSMUPanel(QWidget):
         layout.setContentsMargins(8, 8, 8, 10)
         layout.addWidget(self.state_message)
         layout.addLayout(self.form)
+        layout.addWidget(self.live_update_status)
         layout.addWidget(self.output_button)
         layout.addWidget(self.handover_button)
         layout.addLayout(self.readback_form)
@@ -149,6 +160,8 @@ class ManualSMUPanel(QWidget):
         self.channel_combo.currentIndexChanged.connect(self._schedule_settings_save)
         self.setpoint_spin.valueChanged.connect(self._on_mode_value_changed)
         self.compliance_spin.valueChanged.connect(self._on_mode_value_changed)
+        self.setpoint_spin.editingFinished.connect(self._finish_live_edit)
+        self.compliance_spin.editingFinished.connect(self._finish_live_edit)
         self._update_enabled()
         i18n.language_changed.connect(self.retranslate)
 
@@ -181,6 +194,7 @@ class ManualSMUPanel(QWidget):
         self.handover_button.setText(tr("smu.safe_handover_manual"))
         self._configure_mode_widgets(self.mode)
         self.apply_ui_state(self._ui_state)
+        self._set_live_status(self._live_status_key)
 
     @property
     def mode(self) -> str:
@@ -213,6 +227,11 @@ class ManualSMUPanel(QWidget):
         else:
             self.output_button.setText(tr("smu.output"))
         self.state_message.setText(state.manual_lock_reason)
+        if not state.manual_live_editable:
+            self._live_update_timer.stop()
+            self._applied_values = None
+        elif self._values_are_applied():
+            self._set_live_status("smu.live_update_applied")
         if state.operation is SMUOperationState.FAULT:
             self.active_channel_value.setText(tr("common.fault"))
             self.factor_value.setText(tr("common.pending_confirmation"))
@@ -255,6 +274,25 @@ class ManualSMUPanel(QWidget):
         compliance: float,
         factor: int,
     ) -> None:
+        # The startup command can arrive before the queued ON state snapshot.
+        if mode == self.mode:
+            self._applied_values = (
+                requested * 1000.0 / self.area_cm2 if mode == "CC" else requested,
+                compliance * 1000.0 / self.area_cm2 if mode == "CV" else compliance,
+            )
+            if self._ui_state.manual_live_editable and self._live_status_key == "smu.live_update_rejected":
+                # A command already in flight may finish after a newer edit was
+                # rejected. Restore that newly verified value, not its predecessor.
+                self._restore_applied_values()
+            elif self._values_are_applied():
+                self._live_update_timer.stop()
+                self._set_live_status("smu.live_update_applied")
+            else:
+                self._set_live_status("smu.live_update_pending")
+                if self._ui_state.manual_live_editable:
+                    # Includes editing back to the old value while another
+                    # command was in flight: that old value must now be resent.
+                    self._live_update_timer.start(LIVE_UPDATE_INTERVAL_MS)
         LOG.info(
             "MANUAL_SMU GUI_APPLIED mode=%s requested=%+.9g physical=%+.9g compliance=%g factor=%+d",
             mode,
@@ -330,8 +368,12 @@ class ManualSMUPanel(QWidget):
 
     def _emit_toggle(self) -> None:
         if self._ui_state.output_enabled or self._ui_state.manual_off_enabled:
+            self._live_update_timer.stop()
             self.output_off_requested.emit()
             return
+        self.output_requested.emit(*self._output_parameters())
+
+    def _output_parameters(self) -> tuple[str, str, float, float, float]:
         area = self.area_cm2
         requested = self.setpoint_spin.value()
         compliance = self.compliance_spin.value()
@@ -339,7 +381,7 @@ class ManualSMUPanel(QWidget):
             requested = requested * area / 1000.0
         else:
             compliance = compliance * area / 1000.0
-        self.output_requested.emit(
+        return (
             str(self.channel_combo.currentData()),
             self.mode,
             requested,
@@ -360,6 +402,61 @@ class ManualSMUPanel(QWidget):
     def _on_mode_value_changed(self, _value: float) -> None:
         self._capture_mode_values(self._active_mode)
         self._schedule_settings_save()
+        if self._ui_state.manual_live_editable:
+            self._set_live_status("smu.live_update_pending")
+            self._live_update_timer.start(LIVE_UPDATE_INTERVAL_MS)
+
+    def _set_live_status(self, key: str) -> None:
+        self._live_status_key = key
+        self.live_update_status.setText(tr(key))
+
+    def _current_values(self) -> tuple[float, float]:
+        return self.setpoint_spin.value(), self.compliance_spin.value()
+
+    def _values_are_applied(self) -> bool:
+        return self._applied_values is not None and all(
+            abs(current - applied) < 0.00005
+            for current, applied in zip(self._current_values(), self._applied_values)
+        )
+
+    def _finish_live_edit(self) -> None:
+        # Mouse focus moves to Stop before its clicked signal. Do not commit
+        # the spin box's focus-out edit in front of the safety OFF request.
+        if self.output_button.hasFocus():
+            self._live_update_timer.stop()
+            return
+        if self._live_update_timer.isActive():
+            self._live_update_timer.stop()
+            self._emit_live_update()
+
+    def _emit_live_update(self) -> None:
+        if not self._ui_state.manual_live_editable:
+            return
+        if self._values_are_applied():
+            self._set_live_status("smu.live_update_applied")
+            return
+        self._set_live_status("smu.live_update_applying")
+        self.live_update_requested.emit(*self._output_parameters()[:4])
+
+    def retry_live_update(self) -> None:
+        """Coalesce the latest edits while serialized monitoring/I/O completes."""
+        if self._ui_state.manual_live_editable:
+            self._live_update_timer.start(LIVE_UPDATE_INTERVAL_MS)
+
+    def reject_live_update(self) -> None:
+        """Restore the last verified command after synchronous input rejection."""
+        self._live_update_timer.stop()
+        self._restore_applied_values()
+        self._set_live_status("smu.live_update_rejected")
+
+    def _restore_applied_values(self) -> None:
+        if self._applied_values is not None:
+            blockers = (QSignalBlocker(self.setpoint_spin), QSignalBlocker(self.compliance_spin))
+            self.setpoint_spin.setValue(self._applied_values[0])
+            self.compliance_spin.setValue(self._applied_values[1])
+            del blockers
+            self._capture_mode_values(self._active_mode)
+            self._schedule_settings_save()
 
     def _capture_mode_values(self, mode: str) -> None:
         if mode not in self._mode_values:
@@ -488,11 +585,13 @@ class ManualSMUPanel(QWidget):
 
     def _update_enabled(self) -> None:
         editable = self._ui_state.manual_editable
+        live_editable = self._ui_state.manual_live_editable
         self.channel_combo.setEnabled(editable)
         self.mode_combo.setEnabled(editable)
         self.area_spin.setEnabled(editable)
-        self.setpoint_spin.setEnabled(editable)
-        self.compliance_spin.setEnabled(editable)
+        self.setpoint_spin.setEnabled(editable or live_editable)
+        self.compliance_spin.setEnabled(editable or live_editable)
+        self.live_update_status.setVisible(live_editable)
         self.output_button.setEnabled(editable or self._ui_state.manual_off_enabled)
         show_handover = self._ui_state.state is SMUInstrumentState.AUTO_RUNNING
         self.handover_button.setVisible(show_handover)

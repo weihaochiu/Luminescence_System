@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import Any
+from typing import Any, Callable
 
 from .numeric import format_scpi_number
 from .smu_base import SMUDevice, SMUDriver
@@ -142,6 +142,59 @@ class KeysightB2900Driver(SMUDriver):
         """Change a CC sweep point while preserving the current OUTPUT state."""
 
         self._set_and_verify_source_level("CURR", amps)
+
+    def update_voltage_source_parameters(
+        self, volts: float, current_compliance_a: float,
+        *, check_cancel: Callable[[], None],
+    ) -> None:
+        self._update_source_parameters("VOLT", volts, current_compliance_a, check_cancel)
+
+    def update_current_source_parameters(
+        self, amps: float, voltage_compliance_v: float,
+        *, check_cancel: Callable[[], None],
+    ) -> None:
+        self._update_source_parameters("CURR", amps, voltage_compliance_v, check_cancel)
+
+    def _update_source_parameters(
+        self, source: str, level: float, compliance: float,
+        check_cancel: Callable[[], None],
+    ) -> None:
+        """Preserve OUTPUT and avoid a larger intermediate level × compliance."""
+        if not math.isfinite(level) or not math.isfinite(compliance) or compliance <= 0:
+            raise ValueError("Live source parameters must be finite with positive compliance")
+        check_cancel()
+        if self.query_source_mode() != source:
+            raise RuntimeError("B2900 source mode changed before live parameter update")
+        protection = "CURR" if source == "VOLT" else "VOLT"
+        command = f":SENS:{protection}:PROT"
+        previous = float(str(self.resource.query(command + "?")).strip())
+        if not math.isfinite(previous) or previous <= 0:
+            raise RuntimeError("B2900 compliance readback is invalid")
+
+        def update_compliance() -> None:
+            check_cancel()
+            self.resource.write(f"{command} {format_scpi_number(compliance)}")
+            observed = float(str(self.resource.query(command + "?")).strip())
+            if not math.isclose(observed, compliance, rel_tol=1e-9, abs_tol=1e-12):
+                raise RuntimeError(
+                    f"B2900 compliance verification failed: requested {compliance:g}, "
+                    f"read back {observed:g}"
+                )
+
+        def update_level() -> None:
+            check_cancel()
+            self._set_and_verify_source_level(source, level)
+
+        # Tighten protection first; relax protection only after the new level.
+        if compliance <= previous:
+            update_compliance()
+            update_level()
+        else:
+            update_level()
+            update_compliance()
+        check_cancel()
+        if self.query_source_mode() != source:
+            raise RuntimeError("B2900 source mode changed during live parameter update")
 
     def set_output_enabled(self, enabled: bool) -> None:
         self.resource.write(":OUTP ON" if enabled else ":OUTP OFF")

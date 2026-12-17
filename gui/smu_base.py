@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Callable
 
 from core.i18n import tr
 
@@ -150,6 +150,20 @@ class SMUDriver:
         """Update an already-configured current source without changing OUTPUT."""
 
         self.set_current(amps)
+
+    def update_voltage_source_parameters(
+        self, volts: float, current_compliance_a: float,
+        *, check_cancel: Callable[[], None],
+    ) -> None:
+        """Update level and compliance without cycling OUTPUT or changing mode."""
+        raise NotImplementedError("This SMU driver does not support live CV updates")
+
+    def update_current_source_parameters(
+        self, amps: float, voltage_compliance_v: float,
+        *, check_cancel: Callable[[], None],
+    ) -> None:
+        """Update level and compliance without cycling OUTPUT or changing mode."""
+        raise NotImplementedError("This SMU driver does not support live CC updates")
 
     def set_output_enabled(self, enabled: bool) -> None:
         raise NotImplementedError("This SMU driver does not support output control")

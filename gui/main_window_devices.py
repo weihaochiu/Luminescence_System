@@ -174,6 +174,19 @@ class MainWindowDeviceMixin:
             if hasattr(self, "light_service"):
                 self._sync_light_policy()
 
+    def request_manual_smu_update(
+        self, channel_id: str, mode: str, requested: float, compliance: float,
+    ) -> None:
+        try:
+            accepted = self.smu_manager.control.request_manual_update(
+                channel_id, mode, requested, compliance,
+            )
+            if not accepted:
+                self.manual_smu_panel.retry_live_update()
+        except (ValueError, SMUInterlockError) as exc:
+            self.manual_smu_panel.reject_live_update()
+            self.show_smu_error(str(exc))
+
     def on_manual_smu_sequence_finished(self, success: bool) -> None:
         self._update_white_light_control()
         if success:

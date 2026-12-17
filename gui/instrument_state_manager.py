@@ -55,6 +55,19 @@ class SMUUIState:
     output_state: SMUOutputState = SMUOutputState.OFF
     fault_reason: str = ""
 
+    @property
+    def manual_live_editable(self) -> bool:
+        """Only the established Manual ON session may change live parameters."""
+        return (
+            self.state is SMUInstrumentState.MANUAL_OUTPUT_ON
+            and self.connected
+            and self.supported
+            and self.ownership is SMUOwnership.MANUAL
+            and self.operation is SMUOperationState.OUTPUT_ON
+            and self.output_enabled
+            and self.output_state is SMUOutputState.ON
+        )
+
     @classmethod
     def disconnected(cls) -> "SMUUIState":
         return cls(
