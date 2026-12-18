@@ -1,5 +1,16 @@
 # EL 量測設備控制程式架構
 
+## 顯示旋轉、鏡像與精確框選測光（1.17.0）
+
+- `PreviewRotationControl` 發角度及獨立雙鏡像 signal，`ImageView` 只轉換 `QGraphicsPixmapItem`；View transform 保持縮放／平移，獨立 scene ROI 維持水平／垂直。角度／鏡像變更重新投影固定 display rectangle 並更新既有 ROI signal；原始 QImage／scientific frame 不重採樣、不改寫。
+- 方向狀態以原始中心為基準，正向矩陣為 `R(angle) * M(horizontal, vertical)`。UI 鏡像當前畫面的左右／上下；切換單一軸時反轉儲存角度的正負號，讓後續角度增減維持畫面左右旋轉方向。Qt base transform 在 item rotation 之後套用，因此 item rotation 使用 `sx * sy * angle`；兩個鏡像狀態、角度與按鈕由 signals 同步，blocker 防止重複 ROI 命令。0° 只重設角度。
+- `preview_roi.display_roi_selection()` 反向套用旋轉及鏡像到四角，按原始像素中心以半開 scanline 產生 row spans。記憶體 O(image height)，無全幅 mask 或 float frame。`source_bounds` 僅是 envelope，`row_spans` 才是精確像素集合；`mean_effective_dn_selection()` 按位深／alignment 計算整數和與像素數，主視窗 DN 與 controller metering 共用。
+- 旋轉後選區為原始長方形時使用原有 native AE；其餘由 `CameraController.set_display_auto_exposure_roi()` 先核對 SDK AE OFF，再安裝精確選區。寫入／讀回 native envelope 僅保留診斷與設備設定驗證，絕不以 envelope 驅動曝光。`_enable_sdk_auto_exposure()` 阻擋 mask 啟用期間的 native AE，防止雙控制器競爭。
+- 純資料 `DisplayROIExposure` 處理 Exposure Preferred、有界比例步進、兩張相異新影格收斂與期限；controller 在拉取原始影格並保存 FrameExposureUs／FrameGainPercent 後驅動。缺失、舊設定或舊 stream 的影格不調參，所有寫入再讀回；讀回、限制或收斂失敗明確停止，禁止 native／外接矩形 fallback。
+- 中央 `_disable_sdk_auto_exposure()` 同時取消回授。Recipe 正式接管清除 display mask，沿用原生原始矩形流程；`capture_metadata()`／`restore_exposure_state()` 可保存、驗證原尺寸並重建含雙鏡像旗標的 display selection 與模式。串流、解析度與關閉清除選區／回授，UI 角度及鏡像在當次程式保留。
+- Metadata 分別標示有效 AutoExposureController／Mode 與 SDK 實際 Mode，包含 DisplayROI 的螢幕矩形、角度、mirror_horizontal／mirror_vertical、原始四角、envelope、pixel_count 及 sampling 規則；SDK calibration applied 在 display mask 下固定 False。存檔另記錄 DisplayRotationDegrees／DisplayMirrorHorizontal／DisplayMirrorVertical，明示 DisplayRotationAppliedToSavedPixels=False 與 DisplayMirroringAppliedToSavedPixels=False。
+- 角度與鏡像控制置於框選左側，測光數值另列於下一行以保留窄視窗可讀性。語言切換只重畫標籤／tooltip，不能重新套用 ROI／啟動曝光。Recipe ownership 鎖定角度、鏡像與 ROI，取消進行中拖曳；逐張影格刷新不能重新啟用。正式量測結束恢復預覽時，`_clear_measurement_worker()` 依精確選區恢復，禁止僅恢復 envelope。
+
 ## SMU 手動即時參數更新（1.16.0）
 
 - `SMUUIState.manual_live_editable` 獨立於輸出 OFF 時的 `manual_editable`，只開放已確認 Manual ON 的設定值與 Compliance。`ManualSMUPanel` 用單次 300 ms timer 合併已確認輸入；Enter／focus-out 立即送出。面板不接觸硬體，`live_update_requested` 由 `MainWindowDeviceMixin.request_manual_smu_update()` 路由到控制器；I/O 忙碌回 False 時合併重試最新值。

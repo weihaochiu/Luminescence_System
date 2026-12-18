@@ -30,7 +30,12 @@ from .camera_ae_calibration import (
     CALIBRATION_POINT_TIMEOUT_SECONDS,
     calibration_candidates,
 )
-from .camera_exposure import validate_official_exposure_us
+from .camera_exposure import (
+    validate_official_exposure_us, constrained_exposure_range_us,
+    SDK_AUTO_EXPOSURE_MAX_US, SDK_AUTO_EXPOSURE_MAX_GAIN_PERCENT,
+)
+from .display_roi_ae import DisplayROIExposure
+from .preview_roi import DisplayROISelection, display_roi_selection
 from .camera_temperature_monitor import CameraTemperatureUnsupportedError
 from .camera_sdk_diagnostics import sdk_call, stop_for_configuration
 from .scientific_dn import (
@@ -39,6 +44,7 @@ from .scientific_dn import (
     effective_dn_to_uint8,
     mean_effective_dn,
     mean_effective_dn_roi,
+    mean_effective_dn_selection,
 )
 from .scientific_dn_alignment import (
     AlignmentVerificationState,
@@ -139,6 +145,8 @@ class CameraController(QObject):
         self._auto_exposure_roi_verified = False
         self._auto_exposure_roi_verification_status = "Disconnected"
         self._auto_exposure_roi_error = ""
+        self._display_roi_selection: DisplayROISelection | None = None
+        self._display_ae: DisplayROIExposure | None = None
         self._latest_image: QImage | None = None
         self._status_query_failed = False
         self._frame_sequence = 0
@@ -234,10 +242,11 @@ class CameraController(QObject):
         return {
             "requested": self._auto_exposure_roi_requested,
             "readback": self._auto_exposure_roi_readback,
-            "mode": self._auto_exposure_roi_mode,
+            "mode": "DisplayROI" if self._display_roi_selection is not None else self._auto_exposure_roi_mode,
             "verified": self._auto_exposure_roi_verified,
             "verification_status": self._auto_exposure_roi_verification_status,
             "error": self._auto_exposure_roi_error,
+            **self._display_roi_metadata(),
         }
 
     @property
@@ -513,6 +522,7 @@ class CameraController(QObject):
             self.error_occurred.emit(self._format_error(tr("camera.error_open"), exc))
 
     def close_camera(self) -> None:
+        self._leave_display_roi()
         was_open = self._camera is not None
         # Invalidate queued native callbacks before closing the handle.
         self._stream_generation += 1
@@ -616,7 +626,7 @@ class CameraController(QObject):
             return
 
         try:
-            previous_mode = self._sdk_auto_exposure_mode
+            previous_mode = self._leave_display_roi() or self._sdk_auto_exposure_mode
             self._disable_sdk_auto_exposure(require_readback=True)
             stop_for_configuration(self, "Resolution change")
             self._camera.put_eSize(index)
@@ -670,6 +680,8 @@ class CameraController(QObject):
     ) -> bool:
         """Set and verify the SDK AE metering ROI in image-pixel coordinates."""
 
+        previous_display_mode = self._leave_display_roi()
+
         if self._ae_calibration_run is not None:
             self._abort_ae_calibration(tr("camera.calibration_cancelled_roi_changed"))
         verified = self._apply_auto_exposure_roi(
@@ -680,12 +692,16 @@ class CameraController(QObject):
             self.error_occurred.emit(
                 tr("camera.error_ae_roi", detail=self._auto_exposure_roi_error)
             )
+        elif previous_display_mode is not None:
+            verified = self._restore_native_mode_after_display_roi(previous_display_mode)
         return verified
 
     def reset_auto_exposure_roi(
         self, *, reason: str = "AE_ROI_RESET_FULL_IMAGE"
     ) -> bool:
         """Set and verify an explicit full-current-image SDK AE rectangle."""
+
+        previous_display_mode = self._leave_display_roi()
 
         if self._width <= 0 or self._height <= 0:
             self._set_auto_exposure_roi_failure(
@@ -705,7 +721,138 @@ class CameraController(QObject):
             self.error_occurred.emit(
                 tr("camera.error_ae_full_roi", detail=self._auto_exposure_roi_error)
             )
+        elif previous_display_mode is not None:
+            verified = self._restore_native_mode_after_display_roi(previous_display_mode)
         return verified
+
+    @property
+    def display_roi_selection(self) -> DisplayROISelection | None:
+        return self._display_roi_selection
+
+    def _restore_native_mode_after_display_roi(self, mode: SDKAutoExposureMode) -> bool:
+        try:
+            self._start_native_auto_exposure(mode)
+            self._emit_effective_dn_status()
+            return True
+        except Exception as exc:
+            self.error_occurred.emit(self._format_error(tr("camera.error_display_roi_ae"), exc))
+            return False
+
+    def _leave_display_roi(self) -> SDKAutoExposureMode | None:
+        active = self._display_ae
+        self._display_ae = None
+        self._display_roi_selection = None
+        return SDKAutoExposureMode(active.mode) if active is not None else None
+
+    def set_display_auto_exposure_roi(self, selection: DisplayROISelection) -> bool:
+        """Use exactly the same original-pixel mask as the display DN rectangle."""
+        previous = (SDKAutoExposureMode(self._display_ae.mode) if self._display_ae is not None
+                    else self._sdk_auto_exposure_mode)
+        try:
+            if self._camera is None or selection.source_shape != (self._height, self._width):
+                raise ValueError("Display ROI does not match the connected camera resolution")
+            if self._ae_calibration_run is not None:
+                self._abort_ae_calibration(tr("camera.calibration_cancelled_roi_changed"))
+            self._disable_sdk_auto_exposure(require_readback=True)
+            self._display_roi_selection = selection
+            # This native rectangle is diagnostic only. Native AE stays OFF;
+            # exposure feedback below meters the exact mask, never this envelope.
+            if not self._apply_auto_exposure_roi(
+                selection.source_bounds, reason="DISPLAY_ROI_NATIVE_ENVELOPE",
+                refresh_profile=False, emit_status=False,
+            ):
+                raise RuntimeError(self._auto_exposure_roi_error)
+            if previous in {SDKAutoExposureMode.CONTINUOUS, SDKAutoExposureMode.ONCE}:
+                self._start_display_auto_exposure(previous)
+            self._emit_effective_dn_status()
+            return True
+        except Exception as exc:
+            self._display_ae = None
+            self._auto_exposure_roi_verified = False
+            self._auto_exposure_roi_verification_status = "DisplayROIFailed"
+            self._auto_exposure_roi_error = str(exc)
+            self.error_occurred.emit(self._format_error(tr("camera.error_display_roi_ae"), exc))
+            self._emit_effective_dn_status()
+            return False
+
+    def _start_display_auto_exposure(self, mode: SDKAutoExposureMode) -> None:
+        if self._display_roi_selection is None or not self._auto_exposure_roi_verified:
+            raise RuntimeError("Display ROI has not been verified")
+        limits = constrained_exposure_range_us(self._exposure_range)
+        if limits is None or self._gain_range is None:
+            raise RuntimeError("Camera Exposure/Gain limits are unavailable")
+        self._disable_sdk_auto_exposure(require_readback=True)
+        minimum, maximum = limits
+        min_gain, max_gain = self._gain_range[:2]
+        minimum_ae, min_gain_ae = map(int, self._camera.get_MinAutoExpoTimeAGain())
+        maximum_ae, max_gain_ae = map(int, self._camera.get_MaxAutoExpoTimeAGain())
+        minimum, maximum = max(minimum, minimum_ae), min(maximum, maximum_ae, SDK_AUTO_EXPOSURE_MAX_US)
+        min_gain, max_gain = max(min_gain, min_gain_ae), min(max_gain, max_gain_ae, SDK_AUTO_EXPOSURE_MAX_GAIN_PERCENT)
+        if not (0 < minimum <= maximum and 0 < min_gain <= max_gain):
+            raise ValueError("Display ROI AE limits are invalid")
+        exposure, gain = self.current_exposure()
+        exposure, gain = min(maximum, max(minimum, exposure)), min(max_gain, max(min_gain, gain))
+        self._camera.put_ExpoTime(exposure)
+        self._camera.put_ExpoAGain(gain)
+        self._verify_exposure_gain(exposure, gain)
+        maximum_dn = self._effective_dn_max
+        if maximum_dn is None:
+            maximum_dn = effective_dn_max(self._sensor_bit_depth) if self._sensor_bit_depth else None
+        if maximum_dn is None:
+            raise RuntimeError("Effective DN range is unavailable")
+        self._display_ae = DisplayROIExposure(
+            mode.value, exposure, gain, minimum, maximum, min_gain, max_gain,
+            target_effective_dn(maximum_dn, self._auto_exposure_target_percent),
+            self._frame_sequence, self._stream_generation, monotonic(),
+        )
+        self._continuous_auto_exposure_requested = mode is SDKAutoExposureMode.CONTINUOUS
+        self._emit_exposure()
+
+    def _advance_display_auto_exposure(self, sequence: int) -> None:
+        active = self._display_ae
+        if active is None:
+            return
+        try:
+            if active.stream_generation != self._stream_generation:
+                raise RuntimeError("Display ROI AE stream changed")
+            if int(self._camera.get_AutoExpoEnable()) != 0:
+                raise RuntimeError("Native AE was unexpectedly enabled during display ROI AE")
+            frame = self._frame_capture_metadata[sequence]
+            plan = active.observe(
+                self._latest_metering_mean_effective_dn, sequence,
+                frame.get("FrameExposureUs"), frame.get("FrameGainPercent"), monotonic(),
+            )
+            if plan == "converged" and active.mode == SDKAutoExposureMode.ONCE.value:
+                self._display_ae = None
+                self.auto_exposure_result.emit(True, tr("camera.display_roi_ae_converged"))
+            elif isinstance(plan, tuple):
+                exposure, gain = self._validate_exposure_gain(*plan)
+                self._camera.put_ExpoTime(exposure)
+                self._camera.put_ExpoAGain(gain)
+                self._verify_exposure_gain(exposure, gain)
+                active.applied(exposure, gain, sequence)
+                self._emit_exposure()
+        except Exception as exc:
+            self._fail_display_auto_exposure(active, exc)
+
+    def _fail_display_auto_exposure(
+        self, active: DisplayROIExposure, error: Exception, *, report_error: bool = True,
+    ) -> None:
+        self._display_ae = None
+        self._continuous_auto_exposure_requested = False
+        try:
+            self._disable_sdk_auto_exposure(require_readback=True)
+        except Exception as stop_error:
+            self.hardware_error_occurred.emit(self._format_error(tr("camera.error_stop_ae"), stop_error))
+        self._auto_exposure_roi_verified = False
+        self._auto_exposure_roi_verification_status = "DisplayROIAEFailed"
+        self._auto_exposure_roi_error = str(error)
+        message = self._format_error(tr("camera.error_display_roi_ae"), error)
+        if active.mode == SDKAutoExposureMode.ONCE.value:
+            self.auto_exposure_result.emit(False, message)
+        elif report_error:
+            self.error_occurred.emit(message)
+        self._emit_effective_dn_status()
 
     def _validate_auto_exposure_roi(
         self, roi: tuple[int, int, int, int]
@@ -1042,13 +1189,16 @@ class CameraController(QObject):
             return False
 
     def enable_continuous_auto_exposure(self) -> bool:
-        """Enable native RisingCam continuous AE, independent of DN alignment."""
+        """Use native AE for source rectangles, exact-mask feedback for display ROIs."""
 
         if self._camera is None:
             return False
         self._continuous_auto_exposure_requested = True
         try:
-            self._start_native_auto_exposure(SDKAutoExposureMode.CONTINUOUS)
+            if self._display_roi_selection is not None:
+                self._start_display_auto_exposure(SDKAutoExposureMode.CONTINUOUS)
+            else:
+                self._start_native_auto_exposure(SDKAutoExposureMode.CONTINUOUS)
             self.status_changed.emit(tr("camera.status_continuous_ae"))
             self._emit_effective_dn_status()
             return True
@@ -1062,7 +1212,10 @@ class CameraController(QObject):
             return
         try:
             self._continuous_auto_exposure_requested = False
-            self._start_native_auto_exposure(SDKAutoExposureMode.ONCE)
+            if self._display_roi_selection is not None:
+                self._start_display_auto_exposure(SDKAutoExposureMode.ONCE)
+            else:
+                self._start_native_auto_exposure(SDKAutoExposureMode.ONCE)
             self.status_changed.emit(tr("camera.status_waiting_ae"))
         except Exception as exc:
             self._continuous_auto_exposure_requested = self._sdk_auto_exposure_mode is SDKAutoExposureMode.CONTINUOUS
@@ -1082,6 +1235,7 @@ class CameraController(QObject):
         """Disable SDK AE and verify OFF before Recipe owns Exposure/Gain."""
 
         self._continuous_auto_exposure_requested = False
+        self._leave_display_roi()
         if self._camera is None:
             return True
         try:
@@ -1216,6 +1370,9 @@ class CameraController(QObject):
         return changed
 
     def start_ae_calibration(self) -> bool:
+        if self._display_roi_selection is not None:
+            self.error_occurred.emit(tr("camera.display_roi_calibration_blocked"))
+            return False
         if self._ae_calibration_run is not None:
             return False
         identity = self._current_ae_calibration_identity()
@@ -1471,6 +1628,13 @@ class CameraController(QObject):
         self._sdk_auto_exposure_target = self._runtime_sdk_target(
             self._auto_exposure_target_percent
         )
+        if self._display_ae is not None and self._effective_dn_max is not None:
+            self._display_ae.target_dn = target_effective_dn(
+                self._effective_dn_max, self._auto_exposure_target_percent,
+            )
+            self._display_ae.stable_frames = 0
+            self._display_ae.started_at = monotonic()
+            self._display_ae.after_sequence = self._frame_sequence
         if (
             self._camera is not None
             and self._sdk_auto_exposure_mode is not SDKAutoExposureMode.MANUAL
@@ -1582,6 +1746,8 @@ class CameraController(QObject):
     def _enable_sdk_auto_exposure(self, mode: SDKAutoExposureMode) -> None:
         if self._camera is None:
             raise RuntimeError("Camera is not connected")
+        if self._display_roi_selection is not None:
+            raise RuntimeError("Native AE cannot meter an exact rotated display ROI")
         if not self._auto_exposure_roi_verified:
             raise RuntimeError(
                 "SDK AE cannot be enabled until AEAuxRect readback is verified"
@@ -1603,7 +1769,10 @@ class CameraController(QObject):
             0: SDKAutoExposureMode.MANUAL, 1: SDKAutoExposureMode.CONTINUOUS,
             2: SDKAutoExposureMode.ONCE,
         }.get(readback, SDKAutoExposureMode.UNKNOWN)
-        self._continuous_auto_exposure_requested = self._sdk_auto_exposure_mode is SDKAutoExposureMode.CONTINUOUS
+        self._continuous_auto_exposure_requested = (
+            self._sdk_auto_exposure_mode is SDKAutoExposureMode.CONTINUOUS
+            or (self._display_ae is not None and self._display_ae.mode == SDKAutoExposureMode.CONTINUOUS.value)
+        )
 
     def _set_sdk_ae_enable(self, requested: int, *, require_readback: bool) -> int | None:
         self._sync_sdk_ae_readback(None)
@@ -1628,6 +1797,7 @@ class CameraController(QObject):
         # Stream reuse must not let a queued result from an earlier AE run
         # complete (or fail) the next run on the same stream.
         self._ae_operation_generation += 1
+        self._display_ae = None
         if self._camera is None:
             self._sdk_auto_exposure_mode = SDKAutoExposureMode.MANUAL
             self._sdk_auto_exposure_enable_readback = 0
@@ -1722,12 +1892,29 @@ class CameraController(QObject):
             exposure if exposure is not None else current_exposure,
             gain if gain is not None else current_gain,
         )
+        self._leave_display_roi()
         self._disable_sdk_auto_exposure(require_readback=True)
         if exposure is not None:
             self._camera.put_ExpoTime(int(exposure))
         if gain is not None:
             self._camera.put_ExpoAGain(int(gain))
         self._verify_exposure_gain(exposure, gain)
+        display_roi = state.get("DisplayROI")
+        if display_roi is not None:
+            if tuple(display_roi["source_shape"]) != (self._height, self._width):
+                raise ValueError("Cannot restore a display ROI from another resolution")
+            selection = display_roi_selection(
+                tuple(display_roi["display_rect"]), self._width, self._height,
+                float(display_roi["rotation_degrees"]),
+                mirror_horizontal=bool(display_roi.get("mirror_horizontal", False)),
+                mirror_vertical=bool(display_roi.get("mirror_vertical", False)),
+            )
+            if not self.set_display_auto_exposure_roi(selection):
+                raise RuntimeError("Display ROI restoration failed")
+            if mode != SDKAutoExposureMode.MANUAL.value:
+                self._start_display_auto_exposure(SDKAutoExposureMode(mode))
+            self._emit_exposure()
+            return
         if mode == SDKAutoExposureMode.CONTINUOUS.value:
             self._continuous_auto_exposure_requested = True
             self._configure_sdk_auto_exposure_parameters(self._camera)
@@ -1745,8 +1932,8 @@ class CameraController(QObject):
         """Stable identity/format fields for a frame already pulled by this controller."""
 
         model = getattr(getattr(self._device, "model", None), "name", "")
-        auto_mode = self._sdk_auto_exposure_mode.value
-        auto_active = self._sdk_auto_exposure_mode is not SDKAutoExposureMode.MANUAL
+        auto_mode = self._display_ae.mode if self._display_ae is not None else self._sdk_auto_exposure_mode.value
+        auto_active = auto_mode != SDKAutoExposureMode.MANUAL.value
         current = (
             self._read_current_exposure(self._camera)
             if self._camera is not None
@@ -1830,12 +2017,12 @@ class CameraController(QObject):
             "GammaReadback": self._gamma_readback,
             "AutoExposureROIRequested": self._auto_exposure_roi_requested,
             "AutoExposureROIReadback": self._auto_exposure_roi_readback,
-            "AutoExposureROIMode": self._auto_exposure_roi_mode,
+            "AutoExposureROIMode": "DisplayROI" if self._display_roi_selection is not None else self._auto_exposure_roi_mode,
             "AutoExposureROIVerified": self._auto_exposure_roi_verified,
             "AutoExposureROIVerificationStatus": self._auto_exposure_roi_verification_status,
             "AutoExposureROIError": self._auto_exposure_roi_error,
             "AutoExposureMode": auto_mode,
-            "AutoExposureController": "RisingCamSDK" if auto_active else None,
+            "AutoExposureController": ("DisplayROI" if self._display_roi_selection is not None else "RisingCamSDK") if auto_active else None,
             "AutoExposureTargetPercent": (
                 self._auto_exposure_target_percent if auto_active else None
             ),
@@ -1847,7 +2034,8 @@ class CameraController(QObject):
                 if auto_active and self._effective_dn_max is not None
                 else None
             ),
-            "SDKAutoExposureEnabled": auto_active,
+            "SDKAutoExposureEnabled": self._sdk_auto_exposure_mode is not SDKAutoExposureMode.MANUAL,
+            **self._display_roi_metadata(),
             "SDKAutoExposureEnableReadback": (
                 self._sdk_auto_exposure_enable_readback
             ),
@@ -1857,7 +2045,9 @@ class CameraController(QObject):
             "SDKAutoExposureTargetReadback": (
                 self._sdk_auto_exposure_target_readback
             ),
-            "AutoExposureCalibrationApplied": self._ae_calibration_profile is not None,
+            "AutoExposureCalibrationApplied": (
+                self._display_roi_selection is None and self._ae_calibration_profile is not None
+            ),
             "AutoExposureCalibrationProfileId": (
                 self._ae_calibration_profile.profile_id
                 if self._ae_calibration_profile is not None
@@ -2354,6 +2544,7 @@ class CameraController(QObject):
             )
 
     def _start_stream(self) -> None:
+        self._leave_display_roi()
         try:
             self._start_stream_unchecked()
         except Exception as exc:
@@ -2512,6 +2703,8 @@ class CameraController(QObject):
         elif event_code in (nncam.NNCAM_EVENT_ERROR, nncam.NNCAM_EVENT_NOFRAMETIMEOUT,
                             nncam.NNCAM_EVENT_TRIGGERFAIL, nncam.NNCAM_EVENT_NOPACKETTIMEOUT):
             message = tr("camera.error_sdk_event", code=f"0x{event_code:04X}")
+            if self._display_ae is not None:
+                self._fail_display_auto_exposure(self._display_ae, RuntimeError(message), report_error=False)
             self.hardware_error_occurred.emit(message)
             self.error_occurred.emit(message)
 
@@ -2676,7 +2869,12 @@ class CameraController(QObject):
                     self._auto_exposure_roi_verified
                     and self._auto_exposure_roi_readback is not None
                 ):
-                    if self._auto_exposure_roi_mode == "FullImage":
+                    if self._display_roi_selection is not None:
+                        self._latest_metering_mean_effective_dn = mean_effective_dn_selection(
+                            scientific, self._sensor_bit_depth, 16,
+                            self._raw_value_alignment, self._display_roi_selection,
+                        )
+                    elif self._auto_exposure_roi_mode == "FullImage":
                         self._latest_metering_mean_effective_dn = (
                             self._latest_mean_effective_dn
                         )
@@ -2776,9 +2974,12 @@ class CameraController(QObject):
             self.frame_ready.emit(image)
             self.frame_ready_sequenced.emit(image, self._frame_sequence)
             self.scientific_frame_ready.emit(scientific, image, self._frame_sequence)
+            self._advance_display_auto_exposure(self._frame_sequence)
             self._emit_effective_dn_status()
         except Exception as exc:
             self._scientific_frame_validated = False
+            if self._display_ae is not None:
+                self._fail_display_auto_exposure(self._display_ae, exc, report_error=False)
             if not self._scientific_pull_error_reported:
                 self._scientific_pull_error_reported = True
                 LOG.exception("Camera scientific frame validation failed: %s", exc)
@@ -2828,7 +3029,7 @@ class CameraController(QObject):
             ),
             "AutoExposureROIRequested": self._auto_exposure_roi_requested,
             "AutoExposureROIReadback": self._auto_exposure_roi_readback,
-            "AutoExposureROIMode": self._auto_exposure_roi_mode,
+            "AutoExposureROIMode": "DisplayROI" if self._display_roi_selection is not None else self._auto_exposure_roi_mode,
             "AutoExposureROIVerified": self._auto_exposure_roi_verified,
             "AutoExposureROIVerificationStatus": (
                 self._auto_exposure_roi_verification_status
@@ -2840,7 +3041,9 @@ class CameraController(QObject):
             "SDKAutoExposureTargetReadback": (
                 self._sdk_auto_exposure_target_readback
             ),
-            "AutoExposureCalibrationApplied": self._ae_calibration_profile is not None,
+            "AutoExposureCalibrationApplied": (
+                self._display_roi_selection is None and self._ae_calibration_profile is not None
+            ),
             "AutoExposureCalibrationProfileId": (
                 self._ae_calibration_profile.profile_id
                 if self._ae_calibration_profile is not None
@@ -2856,11 +3059,33 @@ class CameraController(QObject):
                 if self._ae_calibration_profile is not None
                 else None
             ),
-            "AutoExposureController": "RisingCamSDK",
-            "AutoExposureMode": self._sdk_auto_exposure_mode.value,
+            "AutoExposureController": "DisplayROI" if self._display_roi_selection is not None else "RisingCamSDK",
+            "AutoExposureMode": self._display_ae.mode if self._display_ae is not None else self._sdk_auto_exposure_mode.value,
             "ContinuousAutoExposureRequested": (
                 self._continuous_auto_exposure_requested
             ),
+            **self._display_roi_metadata(),
+        }
+
+    def _display_roi_metadata(self) -> dict[str, Any]:
+        selection = self._display_roi_selection
+        if selection is None:
+            return {}
+        return {
+            "DisplayROI": {
+                "display_rect": selection.display_rect,
+                "rotation_degrees": selection.rotation_degrees,
+                "mirror_horizontal": selection.mirror_horizontal,
+                "mirror_vertical": selection.mirror_vertical,
+                "source_shape": selection.source_shape,
+                "source_polygon": selection.source_polygon,
+                "source_bounds": selection.source_bounds,
+                "pixel_count": selection.pixel_count,
+                "sampling": "original_pixel_centers_no_interpolation",
+            },
+            "SDKAutoExposureMode": self._sdk_auto_exposure_mode.value,
+            "DisplayROIAutoExposureMode": self._display_ae.mode if self._display_ae is not None else "Manual",
+            "DisplayROINativeEnvelopeIsMeteringArea": False,
         }
 
     def _emit_effective_dn_status(self) -> None:

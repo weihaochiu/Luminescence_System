@@ -2,6 +2,22 @@
   "schema_version": 1,
   "releases": [
     {
+      "version": "1.17.0",
+      "date": "2026-12-18",
+      "changes": {
+        "zh-TW": [
+          "在即時影像右上方、框選 DN ROI 左側加入 −90°～+90° 角度控制，支援 0.1° 微調、左右 1° 按鈕及恢復 0°；另有可獨立或同時啟用的左右／上下鏡像。旋轉與鏡像只改變顯示，保留原始影像與存檔方向。",
+          "ROI 方框保持水平／垂直；DN 與 AE 使用框內同一批原始像素，排除旋轉灰邊與插值。任意角度的斜四邊形測光使用曝光回授並關閉相機內建 AE，曝光與 Gain 逐次核對；手動曝光、停止 AE 或 Recipe 接管會停止回授。",
+          "ROI、DN 與 AE 讀值改列於操作按鈕下方，支援窄視窗及中英文切換；記錄顯示角度、鏡像狀態、原始像素選取範圍與實際 AE 控制來源。單軸鏡像會反轉角度符號以維持後續左右旋轉方向，0° 僅重設角度。"
+        ],
+        "en-US": [
+          "Add live-view rotation immediately left of Select DN ROI: -90° to +90°, 0.1° fine steps, left/right 1° buttons and reset to 0°. Toggle horizontal and vertical mirrors independently or together. Rotation and mirrors affect only the display; source pixels and saved orientations are preserved.",
+          "Keep the ROI rectangle horizontal/vertical and use the same original pixels for DN and AE, excluding gray margins and interpolation. Arbitrary-angle metering uses exposure feedback with native camera AE disabled and Exposure/Gain readbacks verified. Manual exposure, AE stop and Recipe ownership cancel feedback.",
+          "Place ROI, DN and AE readings below the controls for narrow windows and both languages. Record the display angle, mirror states, original-pixel selection and actual AE controller in metadata. Single-axis mirrors reverse the angle sign to preserve subsequent left/right rotation direction; reset affects the angle only."
+        ]
+      }
+    },
+    {
       "version": "1.16.0",
       "date": "2026-12-17",
       "changes": {

@@ -1,5 +1,7 @@
 # Recipe 自動曝光與 Gain 選擇
 
+1.17.0 範圍補充：即時預覽可旋轉並獨立啟用左右／上下鏡像；螢幕水平 ROI 保持固定，DN／AE 必須使用相同原始像素集合。任意角度的非原始矩形選區以軟體回授曝光，並核對 native AE OFF；選區可表示原始長方形時仍用 native AE。這個預覽例外不改動本文件的 Recipe 原始矩形 ROI／native AE 流程；正式接管會取消預覽回授並鎖定方向控制，恢復狀態會以角度及兩個鏡像旗標重建精確選區。參見 [程式架構](PROGRAM_ARCHITECTURE.md) 與 [審閱報告](SMU_LIVE_AND_ROTATION_REVIEW_20261218.md)。
+
 1.12.0 更新：加入經影格 metadata 與 ROI／設定驗證的最接近 DN 備援，適用 EL／PL；未收斂／逾時且有有效候選時可繼續。下方舊版本紀錄保留為歷史；目前操作與限制見 [Recipe PL 規格](RECIPE_PL_CAPTURE.md)。
 
 需求日期：2026-11-04（Asia/Taipei）。

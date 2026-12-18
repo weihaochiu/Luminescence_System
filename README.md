@@ -19,6 +19,18 @@ V1.14.4 起 metadata 明示前置 Dark 與未校正 persistence，記錄 runner 
 
 V1.14.5 起未啟用模式中的無效 Recipe 參數也需要修正；Dark 實際曝光容許 1 μs 刻度差異，Gain 仍須完全相同。更新 pending 紀錄損壞會阻擋程式啟動，復原失敗保持設備操作停用；請保留 journal，確認相關程序停止後由維護人員復原，勿手動刪除紀錄略過保護。
 
+## 即時畫面旋轉、鏡像與同區域 DN／AE（V1.17.0）
+
+在即時影像右上方「框選 DN ROI」左邊，負角度向左、正角度向右，範圍 −90°～+90°。可輸入一位小數、用欄位箭頭微調 0.1°，或用左右按鈕調整 1°；「0°」恢復原角度。先轉正電池，再以滑鼠框選欲量測的區域。ROI 方框維持水平／垂直；已有方框時改角度，方框位置不隨影像轉動，DN／AE 重新對應當下框內像素。
+
+同一列另有「左右鏡像」及「上下鏡像」按鈕，可獨立開關，也能同時啟用；再次按下取消，啟用時按鈕反白。鏡像作用於目前畫面的左右／上下，ROI 方框不隨影像翻轉；DN／AE 立即改用鏡像後框內對應的原始像素。單軸鏡像會反轉角度欄位的正負號，使後續左右旋轉方向維持一致。「0°」只重設角度，鏡像需各自取消。
+
+DN 與 AE 使用完全相同的原始像素中心集合，不計旋轉後灰邊，也不以顯示插值值計算 DN。原始長方形可用相機原生 AE；任意角度對應的斜四邊形則先核對原生 AE 已關閉，再以該集合的平均有效 DN 回授曝光／Gain。回授優先調整曝光，達上限才調 Gain；沿用設備與目前 AE 上下限，並限制於 5 s／5000% 內。每次寫入核對讀回，只接受帶有效曝光／Gain metadata 且符合上次設定的新影格；單次收斂需兩張相異影格達目標 ±2%（至少 ±2 DN）。資料不足、超限、逾時或讀回失敗時停止並回報，不改用外接大矩形測光。
+
+旋轉及鏡像僅供即時觀看：MONO16、PNG／JPG 存檔與 Recipe 維持原始座標方向。斷線重連保留本次程式的角度及兩個鏡像狀態，解析度改變清除 ROI；重開程式為 0°、鏡像關閉。手動曝光／鎖定、Recipe 接管與斷線取消回授。Metadata 記錄顯示角度、鏡像旗標、所選多邊形、像素數與控制來源，並明示存檔像素未旋轉或鏡像；原生矩形讀回在此模式僅是診斷資料。實機仍需驗證曝光／Gain 影格 metadata 支援與實際收斂；詳見 [兩項修改審閱報告](docs/SMU_LIVE_AND_ROTATION_REVIEW_20261218.md)。
+
+**Live rotation and mirrors (v1.17.0):** Rotate the live display from -90° to +90° next to Select DN ROI; use 0.1° fine steps, 1° buttons or Reset. Toggle horizontal and vertical mirrors independently or together. A single-axis toggle reverses the displayed angle sign so subsequent rotation keeps its left/right direction; Reset affects the angle only. The ROI stays screen-aligned. DN and AE share the same unresampled source-pixel selection. Nonrectangular source regions use bounded exposure feedback with native AE verified off and fresh frame Exposure/Gain metadata checked. Saved pixels retain their original orientation, with display-only orientation recorded in metadata; Recipe keeps its source-coordinate ROI workflow. Verify frame metadata and convergence on the actual camera before acceptance.
+
 ## SMU 手動即時調整（V1.16.0）
 
 在「SMU 手動輸出」選好通道、模式、元件面積及初始設定後按「輸出」，完成本次極性確認並進入 OUTPUT ON，即可修改電流密度（CC）／電壓（CV）與 Compliance。鍵盤輸入以 Enter 或離開欄位確認；箭頭連續調整會在停止 0.3 秒後合併套用最新值。面板顯示等待、套用中及已套用狀態，實測 V／J 繼續監控。

@@ -34,6 +34,7 @@ from .responsive_layout import LayoutMode, ResponsiveLayoutManager
 from .sidebar import SidebarItem, SidebarRegistry, SidebarSettingsDialog
 from .smu_manual_panel import ManualSMUPanel
 from .light_panel import LightPanel
+from .preview_rotation import PreviewRotationControl
 from .widgets import CollapsibleSection, ImageView
 
 
@@ -386,12 +387,18 @@ class MainWindowUIMixin:
 
         workspace_header = QFrame()
         workspace_header.setObjectName("workspaceHeader")
-        header_layout = QHBoxLayout(workspace_header)
+        header_layout = QVBoxLayout(workspace_header)
         header_layout.setContentsMargins(10, 5, 10, 5)
+        header_layout.setSpacing(2)
+        controls_layout = QHBoxLayout()
+        controls_layout.setSpacing(2)
         self.view_title = QLabel(tr("camera.live_view"))
         self.view_title.setStyleSheet("font-weight: 600;")
-        header_layout.addWidget(self.view_title)
-        header_layout.addStretch()
+        self.view_title.setMinimumWidth(0)
+        self.view_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        controls_layout.addWidget(self.view_title, 1)
+        self.rotation_control = PreviewRotationControl()
+        self.rotation_control.setEnabled(False)
         self.select_dn_roi_button = QToolButton()
         self.select_dn_roi_button.setText(tr("camera.select_dn_roi"))
         self.select_dn_roi_button.setToolTip(
@@ -405,12 +412,12 @@ class MainWindowUIMixin:
         self.live_view_roi_value = QLabel(tr("camera.roi_not_set"))
         self.live_view_roi_value.setMinimumWidth(0)
         self.live_view_roi_value.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
         self.live_view_roi_dn_value = QLabel(tr("camera.roi_mean_dn_empty"))
         self.live_view_roi_dn_value.setMinimumWidth(0)
         self.live_view_roi_dn_value.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
         self.live_view_roi_dn_value.setToolTip(
             tr("camera.roi_mean_dn_tooltip")
@@ -418,18 +425,26 @@ class MainWindowUIMixin:
         self.live_view_ae_metering_value = QLabel(tr("camera.ae_metering_empty"))
         self.live_view_ae_metering_value.setMinimumWidth(0)
         self.live_view_ae_metering_value.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred
         )
         self.select_dn_roi_button.setEnabled(False)
         self.clear_dn_roi_button.setEnabled(False)
         for widget in (
+            self.rotation_control,
             self.select_dn_roi_button,
             self.clear_dn_roi_button,
+        ):
+            controls_layout.addWidget(widget)
+        header_layout.addLayout(controls_layout)
+        metering_layout = QHBoxLayout()
+        for widget in (
             self.live_view_roi_value,
             self.live_view_roi_dn_value,
             self.live_view_ae_metering_value,
         ):
-            header_layout.addWidget(widget)
+            widget.setWordWrap(True)
+            metering_layout.addWidget(widget, 1)
+        header_layout.addLayout(metering_layout)
 
         workspace = QWidget()
         workspace_layout = QVBoxLayout(workspace)
@@ -627,9 +642,13 @@ class MainWindowUIMixin:
         self._update_white_light_control()
         self._update_measurement_controls()
         self._update_live_view_roi_controls()
+        self._refresh_live_view_roi_coordinates()
+        self._refresh_live_view_roi_dn()
         self._refresh_live_view_ae_metering_status(
             self._latest_effective_dn_status
         )
+        if self._latest_effective_dn_status:
+            self.on_effective_dn_status_changed(self._latest_effective_dn_status)
 
         metrics = self.main_toolbar.fontMetrics()
         for action in self.main_toolbar.actions():
@@ -712,6 +731,10 @@ class MainWindowUIMixin:
             self.begin_live_view_dn_roi_selection
         )
         self.clear_dn_roi_button.clicked.connect(self.clear_live_view_dn_roi)
+        self.rotation_control.rotation_changed.connect(self.image_view.set_rotation)
+        self.image_view.rotation_changed.connect(self.rotation_control.set_angle)
+        self.rotation_control.mirroring_changed.connect(self.image_view.set_mirrors)
+        self.image_view.mirroring_changed.connect(self.rotation_control.set_mirrors)
         self.image_view.roi_selected.connect(self.on_live_view_dn_roi_selected)
         self.image_view.roi_cleared.connect(self.on_live_view_dn_roi_cleared)
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .preview_roi import DisplayROISelection
+
 
 VALID_RAW_VALUE_ALIGNMENTS = frozenset({"right", "left", "unknown"})
 
@@ -130,6 +132,43 @@ def mean_effective_dn_roi(
         container_bit_depth,
         raw_value_alignment,
     )
+
+
+def mean_effective_dn_selection(
+    scientific: np.ndarray,
+    sensor_bit_depth: int,
+    container_bit_depth: int,
+    raw_value_alignment: str,
+    selection: DisplayROISelection,
+) -> float:
+    """Mean unresampled original pixels inside a screen-aligned display ROI."""
+    source, sensor_bits, container_bits, alignment = _validated_source(
+        scientific, sensor_bit_depth, container_bit_depth, raw_value_alignment,
+    )
+    if source.shape != selection.source_shape:
+        raise ValueError("Display ROI belongs to a different image resolution")
+    if selection.is_source_rectangle:
+        return mean_effective_dn_roi(
+            source, sensor_bits, container_bits, alignment, *selection.source_bounds,
+        )
+    total = 0
+    count = 0
+    maximum = effective_dn_max(sensor_bits)
+    previous_row = -1
+    for row, left, right in selection.row_spans:
+        if not (previous_row < row < source.shape[0] and 0 <= left < right <= source.shape[1]):
+            raise ValueError("Display ROI pixel spans are invalid")
+        values = source[row, left:right]
+        if alignment == "left":
+            values = np.right_shift(values, container_bits - sensor_bits)
+        elif int(values.max()) > maximum:
+            raise ValueError("Scientific container contains values outside Effective DN range")
+        total += int(np.sum(values, dtype=np.uint64))
+        count += right - left
+        previous_row = row
+    if count <= 0 or count != selection.pixel_count:
+        raise ValueError("Display ROI pixel count is invalid")
+    return total / count
 
 
 def effective_dn_fraction(mean_dn: float, maximum_dn: int) -> float:

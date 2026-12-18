@@ -134,9 +134,12 @@ def _set_measurement_controls_locked(self: Any, locked: bool) -> None:
         "capture_button", "auto_capture_button", "capture_action", "auto_capture_action",
         "connect_action", "manual_smu_panel", "device_panel", "measurement_path_button",
         "measurement_path_edit",
-        "select_dn_roi_button", "clear_dn_roi_button",
+        "rotation_control", "select_dn_roi_button", "clear_dn_roi_button",
     )
     if locked:
+        cancel_selection = getattr(getattr(self, "image_view", None), "cancel_roi_selection", None)
+        if callable(cancel_selection):
+            cancel_selection()
         states: list[tuple[Any, bool]] = []
         for name in names:
             control = getattr(self, name, None)
@@ -873,7 +876,12 @@ def _clear_measurement_worker(self: Any) -> None:
             if roi is None:
                 self.controller.reset_auto_exposure_roi()
             else:
-                self.controller.set_auto_exposure_roi(*roi)
+                selection = getattr(getattr(self, "image_view", None), "pixel_selection", None)
+                if (selection is not None and selection.source_bounds == roi
+                        and not selection.is_source_rectangle):
+                    self.controller.set_display_auto_exposure_roi(selection)
+                else:
+                    self.controller.set_auto_exposure_roi(*roi)
     self.stop_measurement_button.setEnabled(False)
     _set_measurement_controls_locked(self, False)
     self._update_measurement_controls()

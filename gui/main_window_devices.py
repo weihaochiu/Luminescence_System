@@ -19,7 +19,7 @@ from .camera_temperature_monitor import TemperatureSample, format_temperature_c
 from .image_io import save_image_and_metadata
 from .instrument_state_manager import SMUUIState
 from .relay_controller import RelayError
-from .scientific_dn import mean_effective_dn_roi
+from .scientific_dn import mean_effective_dn_roi, mean_effective_dn_selection
 from .smu_base import SMUDevice
 from .smu_control import (
     SMUErrorEvent,
@@ -567,7 +567,8 @@ class MainWindowDeviceMixin:
         self.auto_exposure_target_percent_value.setText(f"{target_percent} %")
         if target_dn is not None and maximum is not None:
             target_text = f"{int(target_dn)} /{int(maximum)}"
-            if not bool(status.get("AutoExposureCalibrationApplied")):
+            if (status.get("AutoExposureController") != "DisplayROI"
+                    and not bool(status.get("AutoExposureCalibrationApplied"))):
                 target_text += tr("common.reference_suffix")
         elif alignment_source == "RuntimeVerificationPending":
             target_text = tr("camera.waiting_dn_alignment")
@@ -583,7 +584,9 @@ class MainWindowDeviceMixin:
         else:
             calibration_text = tr("camera.uncalibrated_sdk_target_detail", target=sdk_target)
         self.auto_exposure_target_dn_value.setToolTip(
-            tr("camera.ae_controller_details", details=calibration_text)
+            tr("camera.display_roi_ae_target_tooltip")
+            if status.get("AutoExposureController") == "DisplayROI"
+            else tr("camera.ae_controller_details", details=calibration_text)
         )
         MainWindowDeviceMixin._refresh_live_view_ae_metering_status(self, status)
         MainWindowDeviceMixin._refresh_live_view_roi_dn(self)
@@ -620,27 +623,55 @@ class MainWindowDeviceMixin:
         MainWindowDeviceMixin._refresh_live_view_roi_dn(self)
 
     def begin_live_view_dn_roi_selection(self) -> None:
+        if MainWindowDeviceMixin._live_view_metering_locked(self):
+            return
         if self.image_view.begin_roi_selection():
             self.status_message.setText(tr("camera.roi_selection_instruction"))
 
     def on_live_view_dn_roi_selected(
         self, x: int, y: int, width: int, height: int
     ) -> None:
+        if MainWindowDeviceMixin._live_view_metering_locked(self):
+            return
         self._live_view_dn_roi = (x, y, width, height)
-        coordinate_text = tr("camera.roi_coordinates", x=x, y=y, width=width, height=height)
-        self.live_view_roi_value.setText(coordinate_text)
-        self.live_view_roi_value.setToolTip(coordinate_text)
+        MainWindowDeviceMixin._refresh_live_view_roi_coordinates(self)
+        selection = self.image_view.pixel_selection
         MainWindowDeviceMixin._update_live_view_roi_controls(self)
         MainWindowDeviceMixin._refresh_live_view_roi_dn(self)
-        if not self.controller.set_auto_exposure_roi(x, y, width, height):
+        if selection is not None and not selection.is_source_rectangle:
+            verified = self.controller.set_display_auto_exposure_roi(selection)
+        else:
+            verified = self.controller.set_auto_exposure_roi(x, y, width, height)
+        if not verified:
             self.status_message.setText(tr("camera.roi_sdk_verification_failed"))
 
+    def _refresh_live_view_roi_coordinates(self) -> None:
+        if self._live_view_dn_roi is None:
+            self.live_view_roi_value.setText(tr("camera.roi_not_set"))
+            self.live_view_roi_value.setToolTip("")
+            return
+        x, y, width, height = self._live_view_dn_roi
+        selection = self.image_view.pixel_selection
+        if selection is not None and (selection.rotation_degrees != 0.0
+                                      or selection.mirror_horizontal or selection.mirror_vertical):
+            dx, dy, dw, dh = selection.display_rect
+            coordinate_text = tr("camera.display_roi_coordinates", x=f"{dx:g}", y=f"{dy:g}",
+                                 width=f"{dw:g}", height=f"{dh:g}", count=selection.pixel_count)
+        else:
+            coordinate_text = tr("camera.roi_coordinates", x=x, y=y, width=width, height=height)
+        self.live_view_roi_value.setText(coordinate_text)
+        self.live_view_roi_value.setToolTip(coordinate_text)
+
     def clear_live_view_dn_roi(self) -> None:
+        if MainWindowDeviceMixin._live_view_metering_locked(self):
+            return
         if self.controller.is_open:
             self.controller.reset_auto_exposure_roi()
         self.image_view.clear_roi()
 
     def on_live_view_dn_roi_cleared(self) -> None:
+        if self.controller.is_open and getattr(self.controller, "display_roi_selection", None) is not None:
+            self.controller.reset_auto_exposure_roi()
         self._live_view_dn_roi = None
         self.live_view_roi_value.setText(tr("camera.roi_not_set"))
         self.live_view_roi_value.setToolTip("")
@@ -660,7 +691,10 @@ class MainWindowDeviceMixin:
             status.get("AutoExposureROIVerificationStatus", "Unavailable")
         )
         error = str(status.get("AutoExposureROIError", ""))
-        if verified and mode == "CustomROI":
+        if mode == "DisplayROI":
+            text = tr("camera.ae_metering_display_roi_verified" if verified
+                      else "camera.ae_metering_display_roi_failed")
+        elif verified and mode == "CustomROI":
             text = tr("camera.ae_metering_roi_verified")
         elif verified and mode == "FullImage":
             text = tr("camera.ae_metering_full_verified")
@@ -675,16 +709,26 @@ class MainWindowDeviceMixin:
             tr("camera.ae_metering_readback", readback=readback),
             tr("camera.ae_metering_status", status=verification),
         ]
+        if mode == "DisplayROI":
+            tooltip_lines.append(tr("camera.display_roi_metering_tooltip"))
         if error:
             tooltip_lines.append(tr("camera.ae_metering_error", error=error))
         self.live_view_ae_metering_value.setText(text)
         self.live_view_ae_metering_value.setToolTip("\n".join(tooltip_lines))
 
+    def _live_view_metering_locked(self) -> bool:
+        return (getattr(self, "_measurement_worker", None) is not None
+                or bool(getattr(self, "_measurement_starting", False)))
+
     def _update_live_view_roi_controls(self) -> None:
         if not hasattr(self, "select_dn_roi_button"):
             return
-        self.select_dn_roi_button.setEnabled(self.image_view.has_image)
-        self.clear_dn_roi_button.setEnabled(self._live_view_dn_roi is not None)
+        available = self.image_view.has_image and not MainWindowDeviceMixin._live_view_metering_locked(self)
+        self.select_dn_roi_button.setEnabled(available)
+        self.clear_dn_roi_button.setEnabled(available and self._live_view_dn_roi is not None)
+        rotation = getattr(self, "rotation_control", None)
+        if rotation is not None:
+            rotation.setEnabled(available)
 
     def _refresh_live_view_roi_dn(self) -> None:
         if not hasattr(self, "live_view_roi_dn_value"):
@@ -706,13 +750,15 @@ class MainWindowDeviceMixin:
             self.live_view_roi_dn_value.setText(tr("camera.roi_mean_dn_empty"))
             return
         try:
-            mean_dn = mean_effective_dn_roi(
-                scientific,
-                int(sensor_bits),
-                int(container_bits),
-                alignment,
-                *roi,
-            )
+            selection = self.image_view.pixel_selection
+            if selection is not None and selection.source_bounds == roi:
+                mean_dn = mean_effective_dn_selection(
+                    scientific, int(sensor_bits), int(container_bits), alignment, selection,
+                )
+            else:
+                mean_dn = mean_effective_dn_roi(
+                    scientific, int(sensor_bits), int(container_bits), alignment, *roi,
+                )
             maximum_dn = int(maximum)
             if maximum_dn <= 0:
                 raise ValueError("EffectiveDNMax must be positive")
@@ -864,8 +910,14 @@ class MainWindowDeviceMixin:
             "capture_mode": capture_mode,
             "AutoExposureMode": auto_exposure_mode,
             "AutoExposureController": (
-                "RisingCamSDK" if auto_exposure_mode != "Manual" else None
+                ("DisplayROI" if metadata.get("DisplayROI") is not None else "RisingCamSDK")
+                if auto_exposure_mode != "Manual" else None
             ),
+            "DisplayRotationDegrees": self.image_view.rotation_degrees,
+            "DisplayRotationAppliedToSavedPixels": False,
+            "DisplayMirrorHorizontal": self.image_view.mirror_horizontal,
+            "DisplayMirrorVertical": self.image_view.mirror_vertical,
+            "DisplayMirroringAppliedToSavedPixels": False,
             "AutoExposureTargetPercent": (
                 target_percent if auto_exposure_mode != "Manual" else None
             ),
